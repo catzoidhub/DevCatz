@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import CatHeart from './CatHeart.vue';
 import HeardFrom from './HeardFrom.vue';
 import RatingForm from './RatingForm.vue';
+import StarIcon from './StarIcon.vue';
 import { aiOn } from '../ai';
 import { attempt, herd, state } from '../store';
 import { openCommunity, openDonate, openRepo } from '../support';
@@ -153,7 +154,7 @@ const title = computed(() =>
       </div>
 
       <div v-else class="mt-3 flex justify-end gap-1.5 pl-14">
-        <button v-if="stars >= 4" class="btn btn-primary btn-sm" @click="star">Star DevCatz on GitHub</button>
+        <button v-if="stars >= 4" class="btn btn-primary btn-sm gap-1.5" @click="star"><StarIcon />Star DevCatz on GitHub</button>
         <button class="btn btn-sm" :class="{ 'btn-ghost': stars >= 4 }" @click="shown = false">Close</button>
       </div>
     </aside>

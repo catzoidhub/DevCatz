@@ -4,6 +4,7 @@ import CatHeart from './CatHeart.vue';
 import CatStar from './CatStar.vue';
 import HeardFrom from './HeardFrom.vue';
 import RatingForm from './RatingForm.vue';
+import StarIcon from './StarIcon.vue';
 import { SUPPORT_TEXT, openCommunity, openDonate, openRepo } from '../support';
 import { herd, state } from '../store';
 
@@ -74,7 +75,7 @@ const status = computed(() => {
           <div class="flex flex-wrap gap-2">
             <button class="btn btn-primary btn-sm" @click="openCommunity">Join the community</button>
             <button class="btn btn-sm" @click="openDonate">Support us</button>
-            <button class="btn btn-sm" @click="openRepo">Star on GitHub</button>
+            <button class="btn btn-sm gap-1.5" @click="openRepo"><StarIcon />Star on GitHub</button>
           </div>
         </div>
       </div>

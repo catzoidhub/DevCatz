@@ -5,6 +5,7 @@ import { attempt, herd, state, updateDialog, updateDialogAuto } from '../store';
 import devcatzLogo from '../assets/logos/devcatz.svg';
 import { downloadPlatform } from '../platform';
 import { openCommunity, openDonate, openRepo } from '../support';
+import StarIcon from './StarIcon.vue';
 
 /**
  * DevCatz's update (Catzoid #54): What's New (the notes of every version since the installed one), then the download
@@ -139,7 +140,7 @@ const quiet = (off: boolean) => attempt(() => herd.appUpdatePrefs({ dialog: !off
           </p>
           <!-- Catzoid #102: one quiet line, next to #94's; asked here only, never traded for anything. -->
           <p class="text-xs opacity-60" :class="{ 'border-t border-base-300/60 pt-3': !supportLine }">
-            Like this release? <button type="button" class="link" @click="openRepo">Star DevCatz on GitHub</button>
+            Like this release? <button type="button" class="link inline-flex items-center gap-1 align-bottom" @click="openRepo"><StarIcon :size="13" />Star DevCatz on GitHub</button>
           </p>
         </div>
 
