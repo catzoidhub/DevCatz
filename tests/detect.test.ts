@@ -155,7 +155,8 @@ describe('Ruby', () => {
   test('Rails: bin/rails server on PORT, its database tasks, before the package.json it keeps', () => {
     const { stack } = detect({ Gemfile: gemfile('rails', 'puma'), 'Gemfile.lock': 'GEM\n', 'bin/rails': '#!/usr/bin/env ruby\n', 'config/application.rb': '', 'package.json': '{"name":"x"}', '.ruby-version': 'ruby-3.4.7\n' });
     expect([stack.runtime, stack.apps[0].framework, stack.depsMissing, stack.ruby?.spec]).toEqual(['ruby', 'rails', false, '3.4.7']);
-    expect(stack.apps[0].command).toBe('bin/rails server -b 127.0.0.1 -p ${PORT:-3000}');
+    // Windows cannot run a binstub's shebang: there it goes through ruby (ruby.ts binstub()).
+    expect(stack.apps[0].command).toBe(`${process.platform === 'win32' ? 'ruby ' : ''}bin/rails server -b 127.0.0.1 -p \${PORT:-3000}`);
     expect(stack.tasks?.map((t) => t.label)).toContain('db:migrate');
   });
   test('Sinatra classic runs its file; modular goes through config.ru and Puma', () => {

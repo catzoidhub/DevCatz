@@ -1,5 +1,5 @@
 import { existsSync, readdirSync } from 'node:fs';
-import { basename, join, relative } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 import type { AppInfo, StackInfo, StackTask } from '@shared/types';
 import { DEFAULT_PORTS, detectDatabase, firstExisting, readEnvFiles, readText } from '../detect';
 import { detectRedis } from '../redis';
@@ -40,7 +40,9 @@ export function detectGoApp(dir: string, root: string, domain: string): AppInfo 
     port = Number(env.APP_PORT) || Number((readText(join(dir, 'config', 'http.go')) ?? '').match(/Env\(\s*"APP_PORT"\s*,\s*"(\d+)"/)?.[1]) || 3000;
   }
   const airTool = /^\s*tool\s+github\.com\/(air-verse|cosmtrek)\/air\b/m.test(goMod) || /^tool\s*\([^)]*github\.com\/(air-verse|cosmtrek)\/air/ms.test(goMod);
-  const mainRel = mainFile ? relative(dir, mainFile) : null;
+  // Forward slashes on every system: on Windows relative() gives cmd\server\main.go, which missed the main.go rule and
+  // ran that one file instead of the package (found by CI, 2026-11-30).
+  const mainRel = mainFile ? relative(dir, mainFile).split(sep).join('/') : null;
   const runTarget = !mainRel || mainRel === 'main.go' ? '.' : `./${mainRel.replace(/\/main\.go$/, '')}`;
   // A lone main.go has no module for `go run .` to find.
   const runnable = goMod ? `go run ${runTarget}` : 'go run main.go';
