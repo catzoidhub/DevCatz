@@ -4,6 +4,9 @@ import type { AppUpdateState } from '@shared/types';
 import { siteBase } from './shared';
 import { store } from './store';
 import { words } from '@shared/platform';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { runAsRootLinux, shq } from './linuxadmin';
 
 const { autoUpdater } = electronUpdater;
 
@@ -19,6 +22,23 @@ const { autoUpdater } = electronUpdater;
  */
 
 const SIX_HOURS = 6 * 60 * 60 * 1000;
+
+/** Linux: the package electron-builder built this copy as ('deb', 'rpm' …, its resources/package-type); null for an AppImage. */
+function linuxPackageType(): string | null {
+  if (process.platform !== 'linux' || process.env.APPIMAGE) return null;
+  try {
+    return readFileSync(join(process.resourcesPath, 'package-type'), 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The file in the feed this copy downloads: its size is the one What's New shows. */
+function ownFile(url: string): boolean {
+  if (process.platform === 'darwin') return url.endsWith('.zip');
+  if (process.platform === 'win32') return url.endsWith('.exe');
+  return linuxPackageType() === 'deb' ? url.endsWith('.deb') : url.endsWith('.AppImage');
+}
 
 const nice = (e: unknown): string => {
   const m = (e as Error)?.message ?? String(e);
@@ -119,7 +139,7 @@ export class AppUpdater {
         status: 'available',
         version: info.version,
         date: info.releaseDate ?? null,
-        size: info.files?.find((f) => f.url.endsWith('.zip'))?.size ?? info.files?.[0]?.size ?? null,
+        size: info.files?.find((f) => ownFile(f.url))?.size ?? info.files?.[0]?.size ?? null,
         notes: await this.notesSince(info),
         lastChecked: Date.now(),
       });
@@ -240,6 +260,39 @@ export class AppUpdater {
   setInstallOnQuit(on: boolean): void {
     autoUpdater.autoInstallOnAppQuit = on;
     this.set({ installOnQuit: on });
+  }
+
+  /**
+   * Linux .deb: installs the downloaded package before anything stops, with one password (polkit) — apt-get waits up to
+   * 3 minutes for another package manager instead of failing. electron-updater's own route runs `dpkg -i`, which fails
+   * at once while Ubuntu's apt-daily / unattended-upgrades holds the lock (right after a boot), then asks for the
+   * password a second time for `apt-get install -f`, and leaves DevCatz open with every site already stopped (seen in
+   * the Ubuntu VM, 1.2.36 → 1.2.37, 2026-11-30). False for every other build (the caller uses quitAndInstall). Throws
+   * when cancelled or refused: nothing has stopped then.
+   */
+  installDeb(): Promise<boolean> {
+    // A second Restart click while the password dialog is open waits for the same install.
+    this.debInstall ??= this.runDebInstall().finally(() => (this.debInstall = null));
+    return this.debInstall;
+  }
+  private debInstall: Promise<boolean> | null = null;
+
+  private async runDebInstall(): Promise<boolean> {
+    if (linuxPackageType() !== 'deb') return false;
+    const file = (autoUpdater as unknown as { installerPath?: string | null }).installerPath;
+    if (!file) throw new Error('The downloaded update is gone: download it again.');
+    const r = await runAsRootLinux(`apt-get install -y --allow-downgrades ${shq(file)}`);
+    if (r.ok) {
+      // Installed already: nothing more to do when DevCatz quits.
+      autoUpdater.autoInstallOnAppQuit = false;
+      return true;
+    }
+    if (r.cancelled) throw new Error('Cancelled');
+    if (/Could not get lock|lock-frontend|is held by process/i.test(r.message)) {
+      throw new Error('Another program is still installing software (Software Updater, automatic updates). Try again when it has finished.');
+    }
+    const line = r.message.split('\n').filter((l) => /^E:/.test(l)).pop() ?? r.message.split('\n').pop() ?? '';
+    throw new Error(`The update could not be installed: ${line.replace(/^E:\s*/, '')}`);
   }
 
   /** Swaps the app and starts the new version (the caller has stopped everything first). */

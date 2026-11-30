@@ -1247,15 +1247,22 @@ const reportKind = (k: unknown): ReportKind => (k === 'idea' || k === 'question'
 /**
  * "Restart now" for a downloaded update (Catzoid #54): remembers the running sites (started again by the new
  * version), stops everything like a normal quit, then hands over to Squirrel, which swaps the app and relaunches it.
+ * A Linux .deb is installed before anything stops (AppUpdater.installDeb), then DevCatz starts again by itself.
  */
 async function restartForUpdate(): Promise<void> {
   if (herd.updater.state().status !== 'downloaded') throw new Error('The update is not downloaded yet');
+  // Linux .deb: installed first (one password, waits for another package manager), so a cancel or a refusal leaves
+  // every site running.
+  const deb = await herd.updater.installDeb();
   store.updateSettings({ resumeSites: herd.runningSites() });
   quitting = true;
   const timeout = new Promise<void>((resolve) => setTimeout(resolve, 8000));
   await Promise.race([mcatzp.quit().catch(() => undefined), timeout]);
   await Promise.race([herd.shutdown().catch((e) => console.error('shutdown before update:', e)), timeout]);
-  herd.updater.quitAndInstall();
+  if (deb) {
+    app.relaunch();
+    app.exit(0);
+  } else herd.updater.quitAndInstall();
 }
 
 /** Uninstall DevCatz (Catzoid #55): progress in state.uninstall; quits at the end. */
