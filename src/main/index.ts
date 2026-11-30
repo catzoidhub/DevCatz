@@ -1299,8 +1299,12 @@ async function quit(reason: string): Promise<void> {
   }
   quitting = true;
   console.log(`quit requested (${reason})`);
+  // Linux .deb with an update downloaded: install it now when the user quits from DevCatz's own Quit (window, Ctrl+Q,
+  // tray; one password). Never on 'before-quit': Electron turns a SIGTERM (logout, shutdown, pkill) into one on Linux,
+  // and no one is there for the prompt (found by the DialCatz session, 2026-11-30).
+  if (['window', 'menu', 'tray'].includes(reason)) await herd.updater.installOnQuitDeb();
   // Never hang on the way out: dev servers get SIGKILL after 5s inside stop(),
-  // and this is the backstop for anything else.
+  // and this is the backstop for anything else (it starts after the install's password prompt).
   const timeout = new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 8000));
   try {
     await Promise.race([mcatzp.quit().catch(() => undefined), timeout]);

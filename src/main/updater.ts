@@ -78,7 +78,9 @@ export class AppUpdater {
 
   constructor() {
     autoUpdater.autoDownload = false;
-    autoUpdater.autoInstallOnAppQuit = true;
+    // A Linux .deb installs on quit through installOnQuitDeb (one password, waits for the dpkg lock), never through
+    // electron-updater's dpkg -i.
+    autoUpdater.autoInstallOnAppQuit = linuxPackageType() !== 'deb';
     // A development build checks too (for tests); it cannot install.
     autoUpdater.forceDevUpdateConfig = !app.isPackaged;
     autoUpdater.logger = null;
@@ -258,7 +260,7 @@ export class AppUpdater {
 
   /** Install when DevCatz quits (default) or not. */
   setInstallOnQuit(on: boolean): void {
-    autoUpdater.autoInstallOnAppQuit = on;
+    autoUpdater.autoInstallOnAppQuit = on && linuxPackageType() !== 'deb';
     this.set({ installOnQuit: on });
   }
 
@@ -293,6 +295,16 @@ export class AppUpdater {
     }
     const line = r.message.split('\n').filter((l) => /^E:/.test(l)).pop() ?? r.message.split('\n').pop() ?? '';
     throw new Error(`The update could not be installed: ${line.replace(/^E:\s*/, '')}`);
+  }
+
+  /**
+   * Linux .deb, "Install when DevCatz quits": called when the user quits (not on a system shutdown), installs a
+   * downloaded update with the same one-password route as Restart now. Quiet on a cancel or a failure: the update stays
+   * downloaded and What's New offers it again.
+   */
+  async installOnQuitDeb(): Promise<void> {
+    if (linuxPackageType() !== 'deb' || this.st.status !== 'downloaded' || !this.st.installOnQuit) return;
+    await this.installDeb().catch((e) => console.error('install on quit:', (e as Error).message));
   }
 
   /** Swaps the app and starts the new version (the caller has stopped everything first). */
