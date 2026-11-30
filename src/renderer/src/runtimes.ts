@@ -1,6 +1,9 @@
 import { words } from '@shared/platform';
 import { isPhpFramework, isPythonFramework, isRubyFramework, versionText, type FrameworkVersion, type BunChoice, type NodeChoice, type ProjectState, type StackInfo } from '@shared/types';
 import { STACK_ICONS, type StackIcon } from './stackicons';
+import { ref } from 'vue';
+import { EOL_SNAPSHOT, supportOf, type EolTable } from '@shared/eol';
+import { herd } from './store';
 
 /** One language runtime a site uses, for the Runtimes card and the version pickers. */
 export interface RuntimeRow {
@@ -298,10 +301,37 @@ export function withVersion(label: string, v: FrameworkVersion | null | undefine
   return [`${label} ${versionText(v, full)}`, ...(v.extras ?? []).map((x) => `${x.label} ${versionText(x, full)}`)].join(' · ');
 }
 
+/** TODO §41: support dates — the bundled table, swapped for the main process's (online when the setting is on). */
+const eolTable = ref<EolTable>(EOL_SNAPSHOT);
+let eolAsked = 0;
+function eolRefresh(): void {
+  if (Date.now() - eolAsked < 60 * 60 * 1000) return;
+  eolAsked = Date.now();
+  void herd.frameworkSupport().then((t) => (eolTable.value = t)).catch(() => undefined);
+}
+
+/**
+ * A quiet note when the framework version a site uses no longer gets fixes (TODO §41): "support ended Feb 2025",
+ * with the details in its title. Null while it is supported, for a range ("13.x") or a framework without dates.
+ */
+export function supportNote(framework: string, label: string, v: FrameworkVersion | null | undefined): { text: string; title: string } | null {
+  if (!v?.exact) return null;
+  eolRefresh();
+  const s = supportOf(eolTable.value, framework, v.version);
+  if (!s?.ended) return null;
+  const day = s.until ? new Date(`${s.until}T00:00:00`) : null;
+  const short = day?.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+  const long = day?.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  return {
+    text: short ? `support ended ${short}` : 'support ended',
+    title: `${label} ${s.cycle} no longer gets bug or security fixes${long ? ` since ${long}` : ''}. The newest is ${label} ${s.newest} (endoflife.date).`,
+  };
+}
+
 /** The site's framework (or language) for the site list: its web app's mark and name (Laravel, Nuxt, Go, …). */
-export function stackTag(p: ProjectState): { label: string; icon: StackIcon; version?: FrameworkVersion | null } {
+export function stackTag(p: ProjectState): { label: string; icon: StackIcon; version?: FrameworkVersion | null; framework?: string } {
   const web = p.stack.apps.find((a) => a.kind === 'web') ?? p.stack.apps[0];
-  return { version: web?.frameworkVersion ?? null, ...frameworkTag(web?.framework ?? (p.stack.runtime === 'go' || p.stack.runtime === 'python' || p.stack.runtime === 'rust' || p.stack.runtime === 'ruby' ? p.stack.runtime : 'node'), web?.library) };
+  return { version: web?.frameworkVersion ?? null, framework: web?.framework, ...frameworkTag(web?.framework ?? (p.stack.runtime === 'go' || p.stack.runtime === 'python' || p.stack.runtime === 'rust' || p.stack.runtime === 'ruby' ? p.stack.runtime : 'node'), web?.library) };
 }
 
 /**
@@ -309,15 +339,15 @@ export function stackTag(p: ProjectState): { label: string; icon: StackIcon; ver
  * Next.js web app and NestJS API; Vite asset servers behind a PHP site are not
  * frameworks of their own). Each with the apps that use it.
  */
-export function siteFrameworks(p: ProjectState): { label: string; icon: StackIcon; apps: string[]; main: boolean; version?: FrameworkVersion | null }[] {
+export function siteFrameworks(p: ProjectState): { label: string; icon: StackIcon; apps: string[]; main: boolean; version?: FrameworkVersion | null; framework?: string }[] {
   const main = stackTag(p);
-  const out: { label: string; icon: StackIcon; apps: string[]; main: boolean; version?: FrameworkVersion | null }[] = [{ ...main, apps: [], main: true }];
+  const out: { label: string; icon: StackIcon; apps: string[]; main: boolean; version?: FrameworkVersion | null; framework?: string }[] = [{ ...main, apps: [], main: true }];
   for (const a of p.stack.apps) {
     if (a.kind === 'assets') continue;
     const t = frameworkTag(a.framework, a.library);
     const hit = out.find((x) => x.label === t.label);
     if (hit) hit.apps.push(a.name);
-    else out.push({ ...t, apps: [a.name], main: false, version: a.frameworkVersion ?? null });
+    else out.push({ ...t, apps: [a.name], main: false, version: a.frameworkVersion ?? null, framework: a.framework });
   }
   return out;
 }

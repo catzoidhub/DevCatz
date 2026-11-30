@@ -90,6 +90,7 @@ import { onSharedChange, sharedDomains, writeShared, type SharedDomains } from '
 import { Reports } from './reports';
 import { Reviews } from './reviews';
 import { HeardFrom } from './heardfrom';
+import { FrameworkSupport } from './eolsupport';
 import { AppUpdater } from './updater';
 import { browsersState, editorIcons, validBrowser } from './browsers';
 import { Monitor, catzoidExe, type MonitorTarget } from './monitor';
@@ -395,6 +396,7 @@ export class Herd extends EventEmitter {
   readonly reports = new Reports();
   readonly reviews = new Reviews();
   readonly heard = new HeardFrom();
+  readonly frameworkSupport = new FrameworkSupport();
   /** Uninstall DevCatz in progress (Catzoid #55). */
   uninstallTask: TaskProgress | null = null;
   /** Trust the local CA / clean URLs, shown as steps in Welcome and Settings (they can wait on an OS prompt a while). */

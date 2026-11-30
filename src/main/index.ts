@@ -858,6 +858,7 @@ function api(): HerdApi {
     ratingRefresh: () => herd.reviews.refresh(),
     ratingSend: (rating, text) => herd.reviews.send(Number(rating), typeof text === 'string' ? text : null),
     heardSources: () => herd.heard.sources(),
+    frameworkSupport: async () => herd.frameworkSupport.table(),
     heardPreview: async (source, detail) => JSON.stringify(herd.heard.body(String(source ?? ''), typeof detail === 'string' && detail.trim() ? detail.trim() : null), null, 2),
     heardSend: (source, detail) => herd.heard.send(String(source ?? ''), typeof detail === 'string' ? detail : null),
     reportSend: (kind, message, email, shots) => herd.reports.sendFeedback(reportKind(kind), String(message ?? ''), String(email ?? ''), Array.isArray(shots) ? shots : []),

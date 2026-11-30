@@ -653,6 +653,7 @@ export const MCATZP_COVERAGE = {
   ratingSend: 'never: a rating goes out in the users name',
   ratingRefresh: 'not a tool',
   heardSources: 'not a tool',
+  frameworkSupport: 'not a tool',
   heardPreview: 'not a tool',
   heardSend: 'never: an answer goes out in the users name',
   reportError: 'never: reports go out in the users name',

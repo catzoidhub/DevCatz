@@ -27,6 +27,8 @@ function checkNow() {
   if (!['available', 'downloading', 'downloaded'].includes(u.value?.status ?? '')) void attempt(() => herd.appUpdateCheck());
 }
 const prefs = (patch: Parameters<typeof herd.appUpdatePrefs>[0]) => attempt(() => herd.appUpdatePrefs(patch));
+/** TODO §41: support dates from endoflife.date, weekly; off = the table DevCatz ships with (no network). */
+const setOnline = (on: boolean) => attempt(() => herd.updateSettings({ frameworkSupportOnline: on }));
 </script>
 
 <template>
@@ -81,6 +83,25 @@ const prefs = (patch: Parameters<typeof herd.appUpdatePrefs>[0]) => attempt(() =
         </div>
       </div>
       <p class="font-mono text-[11px] break-all opacity-45">Feed: {{ u.feed || `${state?.reports.site}/updates/devcatz/` }}</p>
+    </div>
+  </div>
+
+  <div v-if="u" class="card">
+    <div class="card-body gap-3">
+      <div>
+        <h2 class="font-semibold">Framework support</h2>
+        <p class="text-sm opacity-60">
+          A site whose framework version no longer gets bug or security fixes says so next to its version (Laravel 10,
+          Vue 2, Rails 6 …). The dates come with DevCatz, from endoflife.date.
+        </p>
+      </div>
+      <label class="flex cursor-pointer items-center justify-between gap-4">
+        <span>
+          <span class="block">Check framework support online</span>
+          <span class="block text-xs opacity-60">Asks endoflife.date for newer dates once a week. Off, nothing is sent: DevCatz uses the dates it was released with.</span>
+        </span>
+        <input type="checkbox" class="toggle toggle-sm toggle-primary" :checked="s.frameworkSupportOnline === true" @change="setOnline(($event.target as HTMLInputElement).checked)" />
+      </label>
     </div>
   </div>
 </template>

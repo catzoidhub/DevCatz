@@ -964,6 +964,8 @@ export interface Settings {
   supportHeardAsked?: boolean;
   /** Don't show again was pressed on the corner card: the question is then asked in Settings → About only. */
   supportNever?: boolean;
+  /** TODO §41: refresh framework support dates from endoflife.date weekly (off: the table bundled with the app). */
+  frameworkSupportOnline?: boolean;
   /** Site ids pinned at the top of the sidebar. */
   favorites: string[];
   /** Sidebar groups, in display order; a site is in at most one. */
@@ -3253,6 +3255,8 @@ export interface HerdApi {
   heardPreview(source: string, detail: string | null): Promise<string>;
   /** Sends the answer (detail: the Other text, or the Catzoid app's id); queued when offline. */
   heardSend(source: string, detail: string | null): Promise<{ sent: boolean; queued: boolean }>;
+  /** TODO §41: framework support dates (bundled, or endoflife.date's when "Check framework support online" is on). */
+  frameworkSupport(): Promise<import('./eol').EolTable>;
   /** The window as a PNG (base64), for "Capture this window" in Report a Bug (the dialog hides itself first). */
   captureWindow(): Promise<string>;
   /** An uncaught error in the window (sent only with crash reports on). */
@@ -3802,7 +3806,7 @@ export interface HerdApi {
 export const API_METHODS: (keyof HerdApi)[] = [
   'mcatzpSetup', 'mcatzpInstall', 'mcatzpUninstall', 'mcatzpInstallCancel', 'mcatzpApprovals', 'mcatzpTargets', 'mcatzpAddToClient', 'mcatzpRemoveFromClient',
   'getState', 'getLogs', 'clearLogs', 'pickFolder', 'inspectFolder', 'linkProject', 'parkFolder', 'unparkFolder', 'parkRestore', 'missingRemove', 'missingLocate', 'missingLocateApply',
-  'removeProject', 'updateProject', 'aboutInfo', 'envKeyGenerate', 'siteRuntimeNeeds', 'runtimePick', 'appUpdateCheck', 'appUpdateNotes', 'appUpdateDownload', 'appUpdateCancel', 'appUpdateRestart', 'appUpdateSkip', 'appUpdateInstallOnQuit', 'appUpdatePrefs', 'reportPreview', 'reportSend', 'ratingSend', 'ratingRefresh', 'heardSources', 'heardPreview', 'heardSend', 'captureWindow', 'reportError', 'setCrashReports', 'crashAskDismiss', 'uninstallPlan', 'uninstall', 'openapiReveal', 'siteOpenApi', 'addOpenApi', 'createOpenApi', 'openapiRemoveFile', 'openapiRemoveGenerator', 'openapiIgnore', 'openapiUnignore', 'openapiUntrack', 'mcatzpAnswer', 'mcatzpActivity', 'mcatzpClearActivity', 'mcatzpRevoke', 'dialcatzOpen', 'dialcatzOpenMock', 'dialcatzCreateMock', 'mockSetDomain', 'dialcatzInstall', 'dialcatzOpenWs', 'dialcatzOpenSiteWs', 'dialcatzCancelInstall', 'dialcatzDismiss', 'docatzOpen',
+  'removeProject', 'updateProject', 'aboutInfo', 'envKeyGenerate', 'siteRuntimeNeeds', 'runtimePick', 'appUpdateCheck', 'appUpdateNotes', 'appUpdateDownload', 'appUpdateCancel', 'appUpdateRestart', 'appUpdateSkip', 'appUpdateInstallOnQuit', 'appUpdatePrefs', 'reportPreview', 'reportSend', 'ratingSend', 'ratingRefresh', 'heardSources', 'heardPreview', 'heardSend', 'frameworkSupport', 'captureWindow', 'reportError', 'setCrashReports', 'crashAskDismiss', 'uninstallPlan', 'uninstall', 'openapiReveal', 'siteOpenApi', 'addOpenApi', 'createOpenApi', 'openapiRemoveFile', 'openapiRemoveGenerator', 'openapiIgnore', 'openapiUnignore', 'openapiUntrack', 'mcatzpAnswer', 'mcatzpActivity', 'mcatzpClearActivity', 'mcatzpRevoke', 'dialcatzOpen', 'dialcatzOpenMock', 'dialcatzCreateMock', 'mockSetDomain', 'dialcatzInstall', 'dialcatzOpenWs', 'dialcatzOpenSiteWs', 'dialcatzCancelInstall', 'dialcatzDismiss', 'docatzOpen',
   'docatzOpenGateway', 'docatzInstallGateway', 'docatzInstall', 'docatzCancelInstall', 'docatzDismiss', 'dbImportList', 'dbImportOne', 'domainOwner', 'buildTargets', 'buildSite', 'appPortEnv', 'freePortFor', 'gitignoreRead', 'gitignoreSave', 'setAppSubdomain', 'siteDeps', 'depsReport', 'freeDeps', 'restartApp', 'sitePortUse', 'setSitePort', 'envFiles', 'envRead', 'envWrite', 'envCreate', 'envMerge', 'rescan', 'refreshRuntimes', 'start', 'stop', 'restart', 'openUrl', 'openFolder',
   'openEditor', 'pickEditor', 'siteRun', 'openTerminal', 'db', 'updateSettings', 'trustCa', 'untrustCa', 'revealCa',
   'setLaunchAtLogin', 'quitApp', 'appMenu', 'startAll', 'stopAll', 'takePendingNav', 'getScreenshot', 'refreshScreenshot', 'redisDetails', 'redisWriteEnv',

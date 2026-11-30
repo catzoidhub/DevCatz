@@ -2072,3 +2072,10 @@ html.is-linux .win-top {
     --cat-star-edge: #f5b63c;
   }
 }
+
+/* TODO §41: a framework version past its end of support — quiet, readable amber on light and dark. */
+.support-ended {
+  color: color-mix(in oklch, var(--color-warning) 55%, var(--color-base-content));
+  font-weight: 400;
+  white-space: nowrap;
+}
