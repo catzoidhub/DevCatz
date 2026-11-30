@@ -79,7 +79,7 @@ import * as docker from './docker';
 import * as gorm from './gorm';
 import * as envfiles from './envfiles';
 import * as s3 from './s3';
-import { garageCreateBucket, garageDeleteBucket, garageIsPublic, garageSetPublic } from './storagedocker';
+import { garageCreateBucket, garageDeleteBucket, garageIsPublic, garageSetPublic, garageWebDomain } from './storagedocker';
 import { ENGINES, StorageManager, binaryDirOf as storageBinaryDirOf, s3Region, seaweedPublic, setSeaweedPublic } from './storage';
 import { DB_DOMAIN_LABEL, DbServiceManager, dbProcessId } from './dbservices';
 import { DbCatz } from './dbcatz';
@@ -4898,7 +4898,11 @@ export class Herd extends EventEmitter {
     if (!c) throw new Error('This storage service is not installed');
     if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket)) throw new Error('Choose a bucket (3–63 lowercase letters, digits, . and -)');
     const local = `http://127.0.0.1:${c.apiPort}`;
-    const pub = `https://${c.apiDomain}.${tld()}${this.cleanUrls ? '' : `:${store.settings.httpsPort}`}`;
+    const port = this.cleanUrls ? '' : `:${store.settings.httpsPort}`;
+    // Public file URLs: path style on the API domain, except Garage, which serves public buckets only from its
+    // website endpoint, https://<bucket>.web.<api domain> (the S3 API answers AccessDenied to an anonymous read:
+    // Laravel's Storage::url() gave a 403, found 2026-11-30).
+    const publicUrl = kind === 'garage' ? `https://${bucket}.${garageWebDomain(c)}.${tld()}${port}` : `https://${c.apiDomain}.${tld()}${port}/${bucket}`;
     const region = c.region || store.settings.s3Region || 'us-east-1';
     const runtime = this.stacks.get(p.id)?.runtime ?? 'node';
     if (runtime === 'php') {
@@ -4909,7 +4913,7 @@ export class Herd extends EventEmitter {
         AWS_DEFAULT_REGION: region,
         AWS_BUCKET: bucket,
         AWS_ENDPOINT: local,
-        AWS_URL: `${pub}/${bucket}`,
+        AWS_URL: publicUrl,
         AWS_USE_PATH_STYLE_ENDPOINT: 'true',
       };
     }
@@ -4920,7 +4924,7 @@ export class Herd extends EventEmitter {
       S3_ACCESS_KEY: c.accessKey,
       S3_SECRET_KEY: c.secretKey,
       S3_FORCE_PATH_STYLE: 'true',
-      S3_PUBLIC_URL: `${pub}/${bucket}`,
+      S3_PUBLIC_URL: publicUrl,
       // AWS SDKs (v3, boto3, Go v2) read these by themselves.
       AWS_ACCESS_KEY_ID: c.accessKey,
       AWS_SECRET_ACCESS_KEY: c.secretKey,
