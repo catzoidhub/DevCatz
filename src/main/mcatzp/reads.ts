@@ -104,7 +104,7 @@ export function moreReads(api: HerdApi, scopes: Scopes): ActionDef[] {
       }
       return plain(out);
     }),
-    onSite('site_service_env', 'Env lines for a service', "The .env lines DevCatz would give a site for one of its services, secrets hidden. `service`: reverb, mail, or a kind from list_services.", { service: SERVICE }, ['service'], async (id, a) => {
+    onSite('site_service_env', 'Env lines for a service', "The .env lines DevCatz would give a site for one of its services, secrets hidden. `service`: reverb, mail, or a kind from list_services. Object storage also needs `bucket` (storage_buckets lists them).", { service: SERVICE, bucket: { type: 'string', minLength: 3, maxLength: 63, pattern: '^[a-z0-9][a-z0-9.-]*[a-z0-9]$' } }, ['service'], async (id, a) => {
       const r = String(a.service).trim().toLowerCase();
       const s = await state();
       const lines =
@@ -114,7 +114,7 @@ export function moreReads(api: HerdApi, scopes: Scopes): ActionDef[] {
         : s.websockets.some((x) => x.kind === r) ? await api.wsEnv(r as WsKind, id)
         : s.gateways.some((x) => x.kind === r) ? await api.gwEnv(r as GwKind, id)
         : s.whatsapp.some((x) => x.engine === r) ? await api.waEnv(r as WaEngine, id)
-        : s.storage.some((x) => x.kind === r) ? await api.storageEnv(r as StorageKind, id, '')
+        : s.storage.some((x) => x.kind === r) ? await api.storageEnv(r as StorageKind, id, typeof a.bucket === 'string' ? a.bucket : '')
         : null;
       if (!lines) throw new Error(`No service ${String(a.service)} (list_services shows them)`);
       return plain(Object.fromEntries(Object.entries(lines).map(([k, v]) => [k, scopes.secretName(k) ? '(secret, hidden)' : maskText(v)])));
