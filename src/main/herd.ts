@@ -89,6 +89,7 @@ import { DoCatz, docatzContainerUrl, docatzHttpsPort, docatzProxyPort } from './
 import { onSharedChange, sharedDomains, writeShared, type SharedDomains } from './shared';
 import { Reports } from './reports';
 import { Reviews } from './reviews';
+import { HeardFrom } from './heardfrom';
 import { AppUpdater } from './updater';
 import { browsersState, editorIcons, validBrowser } from './browsers';
 import { Monitor, catzoidExe, type MonitorTarget } from './monitor';
@@ -393,6 +394,7 @@ export class Herd extends EventEmitter {
   /** Report a Bug / feedback / crash reports to the Catzoid site (Catzoid #65). */
   readonly reports = new Reports();
   readonly reviews = new Reviews();
+  readonly heard = new HeardFrom();
   /** Uninstall DevCatz in progress (Catzoid #55). */
   uninstallTask: TaskProgress | null = null;
   /** Trust the local CA / clean URLs, shown as steps in Welcome and Settings (they can wait on an OS prompt a while). */
@@ -526,6 +528,8 @@ export class Herd extends EventEmitter {
     this.reports.onChange = () => this.changed();
     this.reviews.onChange = () => this.changed();
     this.reviews.installId = () => this.reports.installId();
+    this.heard.onChange = () => this.changed();
+    this.heard.installId = () => this.reports.installId();
     void this.dialcatz.locate();
     void this.docatz.locate();
     this.dbs.linkedSites = (sid) => this.projects.filter((p) => p.dbService === sid).map((p) => p.id);

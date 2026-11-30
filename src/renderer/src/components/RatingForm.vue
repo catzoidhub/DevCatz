@@ -6,9 +6,10 @@ import { herd, notify, reportDialog, state } from '../store';
 /**
  * Rate DevCatz (Catzoid #96): the stars, then an optional short review and Send. Used by the corner card and Settings →
  * About. Every rating is sent the same way whatever the stars; 1–2 stars also offer Report a Bug, the rating still goes.
+ * `done` carries the stars: the corner card asks "heard from" next, then thanks (Star on GitHub for 4–5 only).
  */
 const props = withDefaults(defineProps<{ start?: number; compact?: boolean }>(), { start: 0, compact: false });
-const emit = defineEmits<{ done: [sent: boolean]; cancel: []; pick: [stars: number] }>();
+const emit = defineEmits<{ done: [sent: boolean, stars: number]; cancel: []; pick: [stars: number] }>();
 const MAX = 1000;
 const mine = computed(() => state.value?.settings.supportRating ?? null);
 const stars = ref(props.start || mine.value?.rating || 0);
@@ -23,8 +24,10 @@ async function send() {
   error.value = '';
   try {
     const r = await herd.ratingSend(stars.value, text.value.trim() || null);
-    notify(r.queued ? 'info' : 'success', r.queued ? 'No connection: your rating goes by itself when DevCatz is online.' : 'Thank you for rating DevCatz!');
-    emit('done', true);
+    // The corner card says thanks itself (Catzoid #101 / #102): only About gets the toast.
+    if (r.queued) notify('info', 'No connection: your rating goes by itself when DevCatz is online.');
+    else if (!props.compact) notify('success', 'Thank you for rating DevCatz!');
+    emit('done', true, stars.value);
   } catch (e) {
     error.value = (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   } finally {

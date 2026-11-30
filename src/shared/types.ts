@@ -956,6 +956,14 @@ export interface Settings {
   supportRatingQueued?: { rating: number; text: string | null; at: number } | null;
   /** The reply already seen in Settings → About (its repliedAt): a newer one puts a dot on the rail's heart. */
   supportReplySeen?: string | null;
+  /** "How did you hear about DevCatz?" (Catzoid #101): the answer given (kept even while it waits to be sent). */
+  supportHeard?: { source: string; detail: string | null; at: number } | null;
+  /** An answer given without a connection: it goes by itself later. */
+  supportHeardQueued?: { source: string; detail: string | null; at: number } | null;
+  /** The question was shown on its own once (after Not now, or for an install that rated before it existed). */
+  supportHeardAsked?: boolean;
+  /** Don't show again was pressed on the corner card: the question is then asked in Settings → About only. */
+  supportNever?: boolean;
   /** Site ids pinned at the top of the sidebar. */
   favorites: string[];
   /** Sidebar groups, in display order; a site is in at most one. */
@@ -2203,6 +2211,12 @@ export interface CaughtSms {
 
 // ------------------------------------------------------------ DBCatz (the database viewer app)
 
+/** One answer to "How did you hear about DevCatz?" (Catzoid #101). */
+export interface HeardSource {
+  id: string;
+  label: string;
+}
+
 export interface DbCatzState {
   /** /Applications/DBCatz.app (or ~/Applications) exists. */
   installed: boolean;
@@ -3233,6 +3247,12 @@ export interface HerdApi {
   ratingSend(rating: number, text: string | null): Promise<{ sent: boolean; queued: boolean }>;
   /** Reads this install's own review again (the team's reply, the status); quiet when offline. */
   ratingRefresh(): Promise<void>;
+  /** "How did you hear about DevCatz?" (Catzoid #101): the answers to offer (the site's list, else a bundled copy). */
+  heardSources(): Promise<HeardSource[]>;
+  /** Exactly what answering sends, as JSON (Preview what is sent). */
+  heardPreview(source: string, detail: string | null): Promise<string>;
+  /** Sends the answer (detail: the Other text, or the Catzoid app's id); queued when offline. */
+  heardSend(source: string, detail: string | null): Promise<{ sent: boolean; queued: boolean }>;
   /** The window as a PNG (base64), for "Capture this window" in Report a Bug (the dialog hides itself first). */
   captureWindow(): Promise<string>;
   /** An uncaught error in the window (sent only with crash reports on). */
@@ -3782,7 +3802,7 @@ export interface HerdApi {
 export const API_METHODS: (keyof HerdApi)[] = [
   'mcatzpSetup', 'mcatzpInstall', 'mcatzpUninstall', 'mcatzpInstallCancel', 'mcatzpApprovals', 'mcatzpTargets', 'mcatzpAddToClient', 'mcatzpRemoveFromClient',
   'getState', 'getLogs', 'clearLogs', 'pickFolder', 'inspectFolder', 'linkProject', 'parkFolder', 'unparkFolder', 'parkRestore', 'missingRemove', 'missingLocate', 'missingLocateApply',
-  'removeProject', 'updateProject', 'aboutInfo', 'envKeyGenerate', 'siteRuntimeNeeds', 'runtimePick', 'appUpdateCheck', 'appUpdateNotes', 'appUpdateDownload', 'appUpdateCancel', 'appUpdateRestart', 'appUpdateSkip', 'appUpdateInstallOnQuit', 'appUpdatePrefs', 'reportPreview', 'reportSend', 'ratingSend', 'ratingRefresh', 'captureWindow', 'reportError', 'setCrashReports', 'crashAskDismiss', 'uninstallPlan', 'uninstall', 'openapiReveal', 'siteOpenApi', 'addOpenApi', 'createOpenApi', 'openapiRemoveFile', 'openapiRemoveGenerator', 'openapiIgnore', 'openapiUnignore', 'openapiUntrack', 'mcatzpAnswer', 'mcatzpActivity', 'mcatzpClearActivity', 'mcatzpRevoke', 'dialcatzOpen', 'dialcatzOpenMock', 'dialcatzCreateMock', 'mockSetDomain', 'dialcatzInstall', 'dialcatzOpenWs', 'dialcatzOpenSiteWs', 'dialcatzCancelInstall', 'dialcatzDismiss', 'docatzOpen',
+  'removeProject', 'updateProject', 'aboutInfo', 'envKeyGenerate', 'siteRuntimeNeeds', 'runtimePick', 'appUpdateCheck', 'appUpdateNotes', 'appUpdateDownload', 'appUpdateCancel', 'appUpdateRestart', 'appUpdateSkip', 'appUpdateInstallOnQuit', 'appUpdatePrefs', 'reportPreview', 'reportSend', 'ratingSend', 'ratingRefresh', 'heardSources', 'heardPreview', 'heardSend', 'captureWindow', 'reportError', 'setCrashReports', 'crashAskDismiss', 'uninstallPlan', 'uninstall', 'openapiReveal', 'siteOpenApi', 'addOpenApi', 'createOpenApi', 'openapiRemoveFile', 'openapiRemoveGenerator', 'openapiIgnore', 'openapiUnignore', 'openapiUntrack', 'mcatzpAnswer', 'mcatzpActivity', 'mcatzpClearActivity', 'mcatzpRevoke', 'dialcatzOpen', 'dialcatzOpenMock', 'dialcatzCreateMock', 'mockSetDomain', 'dialcatzInstall', 'dialcatzOpenWs', 'dialcatzOpenSiteWs', 'dialcatzCancelInstall', 'dialcatzDismiss', 'docatzOpen',
   'docatzOpenGateway', 'docatzInstallGateway', 'docatzInstall', 'docatzCancelInstall', 'docatzDismiss', 'dbImportList', 'dbImportOne', 'domainOwner', 'buildTargets', 'buildSite', 'appPortEnv', 'freePortFor', 'gitignoreRead', 'gitignoreSave', 'setAppSubdomain', 'siteDeps', 'depsReport', 'freeDeps', 'restartApp', 'sitePortUse', 'setSitePort', 'envFiles', 'envRead', 'envWrite', 'envCreate', 'envMerge', 'rescan', 'refreshRuntimes', 'start', 'stop', 'restart', 'openUrl', 'openFolder',
   'openEditor', 'pickEditor', 'siteRun', 'openTerminal', 'db', 'updateSettings', 'trustCa', 'untrustCa', 'revealCa',
   'setLaunchAtLogin', 'quitApp', 'appMenu', 'startAll', 'stopAll', 'takePendingNav', 'getScreenshot', 'refreshScreenshot', 'redisDetails', 'redisWriteEnv',

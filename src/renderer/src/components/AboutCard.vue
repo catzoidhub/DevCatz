@@ -9,6 +9,7 @@ import dialcatzLogo from '../assets/logos/dialcatz.png';
 import docatzLogo from '../assets/logos/docatz.png';
 import mcatzpLogo from '../assets/logos/mcatzp.svg';
 import SupportCard from './SupportCard.vue';
+import { REPO_URL } from '../support';
 
 /**
  * Settings → About (Catzoid family #62; the app menu's About DevCatz opens it): the app, its slogan and version, the
@@ -17,7 +18,7 @@ import SupportCard from './SupportCard.vue';
  * Check for Updates (#54), Report a bug / Send feedback (#65) and Uninstall DevCatz (#55) live here too.
  */
 const SLOGAN = 'Finally, someone herds the cats.';
-const REPO = 'https://github.com/catzoidhub/DevCatz';
+const REPO = REPO_URL;
 const LICENCE = { name: 'GPL-3.0', url: 'https://www.gnu.org/licenses/gpl-3.0.html' };
 
 const info = ref<AboutInfo | null>(null);

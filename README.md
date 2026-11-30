@@ -8,6 +8,7 @@
   <a href="https://catzoid.com/docs">Docs</a> ·
   <a href="https://catzoid.com/community">Community</a>
 </p>
+<p align="center">If DevCatz helps you, a ⭐ on GitHub helps others find it.</p>
 
 A local development environment for macOS (Apple silicon and Intel), Windows 10 / 11 and Linux. Drop a project folder in and DevCatz works out its stack and framework, runs it, and serves every site on its own `https://<name>.localhost` with a certificate your browser trusts — next to every runtime, database, storage, search engine, mail catcher, WebSocket server, tunnel and Docker setup it needs. Made for web developers who would rather build than set up. One app instead of a Dock full of them.
 

@@ -857,6 +857,9 @@ function api(): HerdApi {
     reportPreview: async (kind, message, email, shots) => herd.reports.preview(reportKind(kind), String(message ?? ''), String(email ?? ''), Number(shots) || 0),
     ratingRefresh: () => herd.reviews.refresh(),
     ratingSend: (rating, text) => herd.reviews.send(Number(rating), typeof text === 'string' ? text : null),
+    heardSources: () => herd.heard.sources(),
+    heardPreview: async (source, detail) => JSON.stringify(herd.heard.body(String(source ?? ''), typeof detail === 'string' && detail.trim() ? detail.trim() : null), null, 2),
+    heardSend: (source, detail) => herd.heard.send(String(source ?? ''), typeof detail === 'string' ? detail : null),
     reportSend: (kind, message, email, shots) => herd.reports.sendFeedback(reportKind(kind), String(message ?? ''), String(email ?? ''), Array.isArray(shots) ? shots : []),
     // capturePage never answers on some Linux setups (a VM without a GPU, Wayland): the report goes without the picture.
     captureWindow: async () =>
@@ -1545,6 +1548,7 @@ app.whenReady().then(async () => {
   herd.updater.schedule();
   herd.reports.startCrashReporter();
   herd.reviews.start();
+  herd.heard.start();
   if (app.isPackaged) app.setAsDefaultProtocolClient('devcatz'); // not the dev Electron binary
   // Installed browsers and the system default (Settings → Browser), looked at again when DevCatz comes to the front.
   void refreshApps().then((changed) => changed && herd.emit('change'));
