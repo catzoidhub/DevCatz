@@ -69,10 +69,10 @@ watch(
   { immediate: true },
 );
 
-function rated(sent: boolean, n: number) {
+function rated(_sent: boolean, n: number) {
   stars.value = n;
-  // Sent → the main process turned the card off; queued (offline) → off here too, the rating goes later.
-  if (!sent) void attempt(() => herd.updateSettings({ supportOff: true }));
+  // Off for good whatever happened: a rating sent turns it off in the main process too, but one queued offline does not.
+  void attempt(() => herd.updateSettings({ supportOff: true }));
   step.value = heardOpen.value ? 'heard' : 'thanks';
 }
 function unrate() {
