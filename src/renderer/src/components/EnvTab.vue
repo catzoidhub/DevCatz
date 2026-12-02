@@ -106,10 +106,11 @@ async function create() {
   await loadFile();
 }
 
-// Laravel and Goravel: a new APP_KEY with `artisan key:generate` (the site's PHP or Go), then the file is read again.
+// Laravel, Goravel and Laravel Rust: a new APP_KEY with `key:generate` (the site's PHP, Go or Rust), then the file is read again.
 const goravel = computed(() => props.project.stack.apps.some((a) => a.library === 'goravel'));
-const hasAppKey = computed(() => goravel.value || props.project.stack.apps.some((a) => a.framework === 'laravel'));
-const keyCommand = computed(() => (goravel.value ? 'go run . artisan key:generate' : 'php artisan key:generate'));
+const laravelRust = computed(() => props.project.stack.apps.some((a) => a.library === 'laravel-rust'));
+const hasAppKey = computed(() => goravel.value || laravelRust.value || props.project.stack.apps.some((a) => a.framework === 'laravel'));
+const keyCommand = computed(() => (goravel.value ? 'go run . artisan key:generate' : laravelRust.value ? 'cargo run -- key:generate' : 'php artisan key:generate'));
 const noKey = computed(() => !/^[ \t]*APP_KEY[ \t]*=[ \t]*\S/m.test(saved.value));
 const generating = ref(false);
 async function generateKey() {

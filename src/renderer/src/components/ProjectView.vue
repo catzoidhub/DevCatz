@@ -429,7 +429,16 @@ async function copyShare() {
 const isFav = computed(() => state.value?.settings.favorites.includes(props.project.id) ?? false);
 const group = computed(() => state.value?.settings.siteGroups.find((g) => g.sites.includes(props.project.id))?.name ?? null);
 
-/** "No APP_KEY in .env yet" (Goravel): the key, right from the warning. */
+/** An app's framework in the Apps table: a Laravel site's Vite shows the UI library it builds ("Vite · React"). */
+function appLabel(app: ProjectState['stack']['apps'][number]): string {
+  if (app.framework === 'mix') return 'Laravel Mix';
+  if (app.kind === 'assets' && app.framework.startsWith('vite')) return app.library ? `Vite · ${frameworkTag(app.framework, app.library).label}` : 'Vite';
+  return frameworkTag(app.framework, app.library).label;
+}
+/** The support dates of what the version is of: a Laravel Vite's UI library (vite-react …), else the framework. */
+const supportKey = (app: ProjectState['stack']['apps'][number]) => (app.kind === 'assets' && app.library ? `vite-${app.library}` : app.framework);
+
+/** "No APP_KEY in .env yet" (Goravel, Laravel Rust): the key, right from the warning. */
 const generatingKey = ref(false);
 async function generateKey() {
   generatingKey.value = true;
@@ -810,9 +819,9 @@ async function generateKey() {
               <td>
                 <span class="inline-flex items-center gap-1.5">
                   <StackMark :icon="frameworkTag(app.framework, app.library).icon" class="size-3.5 shrink-0" />
-                  {{ app.framework === 'mix' ? 'Laravel Mix' : app.kind === 'assets' && app.framework.startsWith('vite') ? 'Vite' : frameworkTag(app.framework, app.library).label }}
+                  {{ appLabel(app) }}
                   <span v-if="app.frameworkVersion" class="opacity-70" :title="withVersion('', app.frameworkVersion, true).trim()">{{ versionText(app.frameworkVersion) }}</span>
-                  <span v-if="supportNote(app.framework, frameworkTag(app.framework, app.library).label, app.frameworkVersion)" class="support-ended text-xs" :title="supportNote(app.framework, frameworkTag(app.framework, app.library).label, app.frameworkVersion)!.title">{{ supportNote(app.framework, frameworkTag(app.framework, app.library).label, app.frameworkVersion)!.text }}</span>
+                  <span v-if="supportNote(supportKey(app), frameworkTag(app.framework, app.library).label, app.frameworkVersion)" class="support-ended text-xs" :title="supportNote(supportKey(app), frameworkTag(app.framework, app.library).label, app.frameworkVersion)!.title">{{ supportNote(supportKey(app), frameworkTag(app.framework, app.library).label, app.frameworkVersion)!.text }}</span>
                   <span class="opacity-50">({{ app.kind }})</span>
                 </span>
               </td>
@@ -1078,7 +1087,7 @@ async function generateKey() {
       <FreeSpaceCard :site-id="p.id" :running="p.status === 'running' || p.status === 'starting'" />
 
       <!-- Background processes -->
-      <div v-if="(usesPhp(p.stack) && p.stack.apps.some((a) => a.framework === 'laravel')) || (usesPython(p.stack) && p.stack.python?.celery) || (p.stack.runtime === 'ruby' && p.stack.ruby?.jobs)" class="card">
+      <div v-if="(usesPhp(p.stack) && p.stack.apps.some((a) => a.framework === 'laravel')) || p.stack.apps.some((a) => a.library === 'laravel-rust') || (usesPython(p.stack) && p.stack.python?.celery) || (p.stack.runtime === 'ruby' && p.stack.ruby?.jobs)" class="card">
         <div class="card-body gap-4">
           <h2>Runs with Start</h2>
           <template v-if="usesPhp(p.stack) && p.stack.apps.some((a) => a.framework === 'laravel')">
@@ -1089,6 +1098,16 @@ async function generateKey() {
             <label class="flex cursor-pointer items-start gap-3">
               <input v-model="form.scheduler" type="checkbox" class="toggle toggle-sm toggle-primary mt-0.5" />
               <span class="text-sm">Scheduler <span class="mt-0.5 block font-mono text-xs opacity-60">php artisan schedule:work</span></span>
+            </label>
+          </template>
+          <template v-else-if="p.stack.apps.some((a) => a.library === 'laravel-rust')">
+            <label class="flex cursor-pointer items-start gap-3">
+              <input v-model="form.queueWorker" type="checkbox" class="toggle toggle-sm toggle-primary mt-0.5" />
+              <span class="text-sm">Queue worker <span class="mt-0.5 block font-mono text-xs opacity-60">cargo run -- queue:work</span></span>
+            </label>
+            <label class="flex cursor-pointer items-start gap-3">
+              <input v-model="form.scheduler" type="checkbox" class="toggle toggle-sm toggle-primary mt-0.5" />
+              <span class="text-sm">Scheduler <span class="mt-0.5 block font-mono text-xs opacity-60">cargo run -- schedule:work</span></span>
             </label>
           </template>
           <template v-else-if="p.stack.ruby?.jobs">

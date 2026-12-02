@@ -4,6 +4,7 @@ import type { AppInfo, DatabaseInfo, Framework, StackInfo, StackTask } from '@sh
 import { detectDatabase, detectPackageManager, firstExisting, readJson, readText, type PackageJson } from '../detect';
 import { detectRedis } from '../redis';
 import type { RuntimeDriver } from './types';
+import { frontendLibrary } from './frontend';
 
 interface ComposerJson {
   name?: string;
@@ -153,6 +154,7 @@ function detectPhpStack(root: string, domain: string): StackInfo {
       dir: '.',
       name: 'vite',
       framework: 'vite',
+      library: frontendLibrary(deps),
       kind: 'assets',
       devScript: pkg.scripts.dev,
       port,

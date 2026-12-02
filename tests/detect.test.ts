@@ -63,6 +63,28 @@ describe('plain Go', () => {
   });
 });
 
+/** Laravel Rust (laravel.com/rust): the files of its application skeleton (laravel/rust) that detection reads. */
+describe('Laravel Rust', () => {
+  const CARGO = '[package]\nname = "laravel-rust-skeleton"\nversion = "0.1.0"\nedition = "2024"\n\n[lib]\nname = "app"\n\n[dependencies]\nlaravel-rust = { version = "0.1", features = ["database-postgres", "redis"] }\ntokio = { version = "1" }\n';
+  const PKG = JSON.stringify({ private: true, scripts: { dev: 'concurrently "npm run dev:server" "npm run dev:vite"', 'dev:vite': 'vp dev' }, devDependencies: { 'laravel-vite-plugin': '^3.2.0', 'vite-plus': '1.8.0' } });
+  test('the server on SERVER_PORT, its Vite as the assets app, Laravel tasks', () => {
+    const { stack } = detect({ 'Cargo.toml': CARGO, 'package.json': PKG, 'src/main.rs': 'fn main() {}\n', 'vite.config.ts': '', '.env': 'APP_KEY=base64:abc\nAPP_URL=http://localhost:8000\n' });
+    expect(stack.runtime).toBe('rust');
+    const [web, vite] = stack.apps;
+    expect([web.library, web.kind, web.command, web.port, web.portVars]).toEqual(['laravel-rust', 'web', 'cargo run', 8000, ['SERVER_PORT']]);
+    expect([vite.framework, vite.kind, vite.command, vite.portFlag]).toEqual(['vite', 'assets', 'npm run dev:vite', true]);
+    expect(stack.monorepo).toBe(false);
+    expect(stack.tasks?.filter((t) => t.tool === 'Laravel').map((t) => t.command)).toContain('cargo run --quiet -- migrate');
+    expect(stack.warnings).toEqual([]);
+  });
+  test('an empty APP_KEY says so (the Overview offers Generate key)', () => {
+    expect(detect({ 'Cargo.toml': CARGO, 'src/main.rs': 'fn main() {}\n', '.env': 'APP_KEY=\n' }).stack.warnings[0]).toMatch(/^No APP_KEY/);
+  });
+  test('no .env yet says so', () => {
+    expect(detect({ 'Cargo.toml': CARGO, 'src/main.rs': 'fn main() {}\n' }).stack.warnings[0]).toMatch(/No \.env yet/);
+  });
+});
+
 describe('plain Rust', () => {
   const CARGO = '[package]\nname = "demo"\nversion = "0.1.0"\n';
   test('a listener on the standard library has a port', () => {

@@ -244,6 +244,11 @@ const LIBRARIES: Record<string, [string, string]> = {
   tonic: ['tonic (gRPC)', 'rust'],
   hyper: ['hyper', 'rust'],
   loco: ['Loco', 'loco'],
+  'laravel-rust': ['Laravel Rust', 'laravel-rust'],
+  // A Laravel site's Vite (its assets app): the UI library it builds, shown as "Vite · React".
+  react: ['React', 'react'],
+  vue: ['Vue', 'vuedotjs'],
+  svelte: ['Svelte', 'svelte'],
   yew: ['Yew', 'yew'],
   leptos: ['Leptos', 'leptos'],
   dioxus: ['Dioxus', 'dioxus'],

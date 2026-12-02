@@ -204,3 +204,6 @@ export const STACK_ICONS: Record<string, StackIcon> = {
   nodepgmigrate: { title: 'node-pg-migrate', color: 'currentColor', d: '', img: nodepgmigrateLogo },
   piccolo: { title: 'Piccolo', color: 'currentColor', d: '', img: piccoloLogo },
 };
+/** Laravel Rust: Laravel's mark in the text colour (dark on light, light on dark), so it reads apart from PHP Laravel's red. */
+STACK_ICONS['laravel-rust'] = { ...STACK_ICONS.laravel, title: 'Laravel Rust', color: 'currentColor' };
+

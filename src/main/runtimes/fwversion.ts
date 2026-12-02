@@ -65,6 +65,11 @@ const LIBRARY_PKG: Record<string, Want> = {
   anchor: { eco: 'cargo', names: ['anchor-lang'] },
   tauri: { eco: 'cargo', names: ['tauri'] },
   loco: { eco: 'cargo', names: ['loco-rs'] },
+  'laravel-rust': { eco: 'cargo', names: ['laravel-rust'] },
+  // A Laravel site's Vite (its assets app): the UI library it builds.
+  react: { eco: 'npm', names: ['react'] },
+  vue: { eco: 'npm', names: ['vue'] },
+  svelte: { eco: 'npm', names: ['svelte'] },
   leptos: { eco: 'cargo', names: ['leptos'] },
   dioxus: { eco: 'cargo', names: ['dioxus'] },
   yew: { eco: 'cargo', names: ['yew'] },
@@ -126,11 +131,22 @@ const EXTRAS: Partial<Record<AppInfo['framework'], { label: string; want: Want }
     // the frontend an Inertia / Vite app is written in
     { label: 'Vue', want: { eco: 'npm', names: ['vue'] } },
     { label: 'React', want: { eco: 'npm', names: ['react'] } },
+    { label: 'Svelte', want: { eco: 'npm', names: ['svelte'] } },
   ],
   nuxt: [{ label: 'Vue', want: { eco: 'npm', names: ['vue'] } }],
   next: [{ label: 'React', want: { eco: 'npm', names: ['react'] } }],
   sveltekit: [{ label: 'Svelte', want: { eco: 'npm', names: ['svelte'] } }],
   'tanstack-start': [{ label: 'React', want: { eco: 'npm', names: ['react'] } }],
+};
+
+/** The same for a library on a language's runtime: Laravel Rust shows its Inertia and UI library like Laravel PHP. */
+const LIBRARY_EXTRAS: Record<string, { label: string; want: Want }[]> = {
+  'laravel-rust': [
+    { label: 'Inertia', want: { eco: 'npm', names: ['@inertiajs/react', '@inertiajs/vue3', '@inertiajs/svelte'] } },
+    { label: 'React', want: { eco: 'npm', names: ['react'] } },
+    { label: 'Vue', want: { eco: 'npm', names: ['vue'] } },
+    { label: 'Svelte', want: { eco: 'npm', names: ['svelte'] } },
+  ],
 };
 
 // ---------------------------------------------------------------- files, cached by mtime
@@ -384,6 +400,19 @@ function find(want: Want, dirs: string[], appDir: string, root: string): Framewo
   return want.eco === 'go' ? goVersion(dirs, want.names) : null;
 }
 
+/** The packages an app's package.json lists itself (its folder's, else the site root's). */
+function packageDeps(appDir: string, root: string): Set<string> {
+  for (const d of [appDir, root]) {
+    try {
+      const pkg = JSON.parse(readFileSync(join(d, 'package.json'), 'utf8')) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+      return new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})]);
+    } catch {
+      /* none here */
+    }
+  }
+  return new Set();
+}
+
 /** One app's framework version, and its main libraries' (Laravel + Livewire …). */
 export function frameworkVersion(root: string, app: AppInfo): FrameworkVersion | null {
   const appDir = join(root, app.dir);
@@ -393,7 +422,12 @@ export function frameworkVersion(root: string, app: AppInfo): FrameworkVersion |
   const dirs = [...(want?.eco === 'cargo' && existsSync(join(appDir, 'src-tauri')) ? [join(appDir, 'src-tauri')] : []), ...upTo(appDir, root)];
   const own = (want ? find(want, dirs, appDir, root) : null) ?? (['wordpress', 'drupal', 'joomla', 'codeigniter'].includes(app.framework) ? phpBundled(appDir, app.docroot, app.framework) : null);
   if (!own) return null;
-  const extras = (app.library ? [] : (EXTRAS[app.framework] ?? []))
+  // A Laravel site (PHP or Rust) names its UI library only when package.json lists it: a lockfile alone also holds
+  // what other packages pull in (React under a Livewire app, found 2026-12-03).
+  const laravelUi = app.framework === 'laravel' || app.library === 'laravel-rust';
+  const direct = laravelUi ? packageDeps(appDir, root) : null;
+  const extras = (app.library ? (LIBRARY_EXTRAS[app.library] ?? []) : (EXTRAS[app.framework] ?? []))
+    .filter((x) => !direct || x.want.eco !== 'npm' || x.want.names.some((n) => direct.has(n)))
     .map((x) => ({ label: x.label, ...find(x.want, dirs, appDir, root) }))
     .filter((x): x is { label: string; version: string; exact: boolean } => !!x.version);
   return extras.length ? { ...own, extras } : own;

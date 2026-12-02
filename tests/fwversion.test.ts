@@ -36,6 +36,27 @@ describe('framework versions', () => {
     expect(versionText(v?.extras?.[1])).toBe('3.x');
   });
 
+  test('Laravel names a UI library only when package.json lists it, not one a lockfile pulls in', () => {
+    const dir = project({
+      'composer.lock': JSON.stringify({ packages: [{ name: 'laravel/framework', version: 'v12.72.0' }], 'packages-dev': [] }),
+      'package.json': JSON.stringify({ devDependencies: { vite: '^7.0.0' } }),
+      'package-lock.json': JSON.stringify({ packages: { 'node_modules/react': { version: '19.1.1' } } }),
+    });
+    expect(frameworkVersion(dir, app('laravel'))?.extras).toBeUndefined();
+  });
+
+  test('Laravel Rust: its crate, then Inertia and React from package.json', () => {
+    const dir = project({
+      'Cargo.toml': '[package]\nname = "demo"\n\n[dependencies]\nlaravel-rust = { version = "0.1" }\n',
+      'Cargo.lock': '[[package]]\nname = "laravel-rust"\nversion = "0.1.4"\n',
+      'package.json': JSON.stringify({ dependencies: { '@inertiajs/react': '^3.8.0', react: '^19.3.0' } }),
+      'package-lock.json': JSON.stringify({ packages: { 'node_modules/@inertiajs/react': { version: '3.8.0' }, 'node_modules/react': { version: '19.3.0' } } }),
+    });
+    const v = frameworkVersion(dir, app('rust', { library: 'laravel-rust' }));
+    expect(v).toMatchObject({ version: '0.1.4', exact: true });
+    expect(v?.extras?.map((x) => `${x.label} ${x.version}`)).toEqual(['Inertia 3.8.0', 'React 19.3.0']);
+  });
+
   test('a range when nothing is installed', () => {
     const dir = project({ 'composer.json': JSON.stringify({ require: { 'laravel/framework': '^13.0' } }) });
     expect(frameworkVersion(dir, app('laravel'))).toEqual({ version: '13', exact: false });

@@ -1475,6 +1475,8 @@ export class Herd extends EventEmitter {
       this.processes.log(id, 'sys', `Using Bun ${bun.version} (${bun.reason})`);
     }
     const base = this.runtimeEnv(p);
+    const laravelRust = !p.devCommand ? stack.apps.find((a) => a.library === 'laravel-rust' && a.dir === '.') : undefined;
+    if (laravelRust) return this.launchLaravelRust(p, stack, laravelRust, base);
     // A static site runs on DevCatz's own Electron, as Node.
     const servesStatic = !p.devCommand && stack.apps.length === 1 && stack.apps[0].framework === 'static';
     if (servesStatic) base.ELECTRON_RUN_AS_NODE = '1';
@@ -2722,11 +2724,15 @@ export class Herd extends EventEmitter {
     for (const app of stack.apps) for (const v of app.portVars) readers.set(v, (readers.get(v) ?? 0) + 1);
     const taken = new Set(Object.entries(store.ports).filter(([k]) => !k.startsWith(`${p.id}:`)).map(([, v]) => v));
     const perApp = this.perAppMode(p, stack);
+    const keyed = new Set<string>();
     for (const app of stack.apps) {
       const own = perApp ? app.portVars : app.portVars.filter((v) => readers.get(v) === 1);
       // Vite behind a Laravel site takes its port as a CLI flag, so it can always be managed.
       if (!own.length && !app.portFlag) continue;
-      const key = `${p.id}:${app.dir}`;
+      // Two managed apps in one folder (Laravel Rust's server and its Vite): the second keeps a key of its own.
+      let key = `${p.id}:${app.dir}`;
+      if (keyed.has(key)) key = `${key}#${app.name}`;
+      keyed.add(key);
       let port = store.ports[key];
       if (!port || taken.has(port)) {
         // Even ports only: dev tools that open a second server on port + 1 (TanStack devtools) must not land on the
@@ -3926,15 +3932,55 @@ export class Herd extends EventEmitter {
   }
 
   /**
+   * Laravel Rust (laravel.com/rust): what its own `laravel dev` runs, one process each so DevCatz can manage them —
+   * the server (`cargo run`) on the site's managed port (SERVER_HOST / SERVER_PORT) with APP_URL on the site's
+   * domain (Laravel answers only the host in APP_URL), laravel-vite-plugin's Vite on its own managed port, served on
+   * the site's origin through the proxy (public/hot rewritten as for a PHP Laravel), and the queue worker / scheduler
+   * when the site's switches ask for them. Environment variables win over .env, which stays as it is.
+   */
+  private async launchLaravelRust(p: ProjectConfig, stack: StackInfo, web: StackInfo['apps'][number], base: Record<string, string>): Promise<void> {
+    const id = p.id;
+    const env = { ...base, SERVER_HOST: '127.0.0.1', SERVER_PORT: String(web.port ?? 8000), APP_URL: this.urlFor(p) };
+    const specs: { label: string; cwd: string; command: string; env: Record<string, string> }[] = [{ label: 'server', cwd: p.path, command: 'cargo run', env }];
+    const vite = stack.apps.find((a) => a.kind === 'assets' && a.framework === 'vite');
+    if (vite && stack.jsDepsMissing) {
+      this.processes.log(id, 'sys', 'node_modules is missing, so Vite is not started: use "Install dependencies" (npm install) for the front end.');
+    } else if (vite) {
+      const node = this.nodeChoice(p);
+      if (!node.version) {
+        this.processes.log(id, 'sys', NO_NODE);
+        throw new Error(NO_NODE);
+      }
+      this.processes.log(id, 'sys', `Using Node ${node.version} (${node.reason}) for Vite`);
+      const command = vite.command ?? 'npx vite';
+      specs.push({ label: 'vite', cwd: p.path, command: `${command}${command.startsWith('npm run') ? ' --' : ''} --port ${vite.port} --strictPort --host 127.0.0.1`, env: base });
+      this.watchHotFile(p);
+    }
+    if (p.queueWorker) specs.push({ label: 'queue', cwd: p.path, command: 'cargo run --quiet -- queue:work', env });
+    if (p.scheduler) specs.push({ label: 'schedule', cwd: p.path, command: 'cargo run --quiet -- schedule:work', env });
+    this.processes.log(id, 'sys', `Laravel Rust on ${env.SERVER_HOST}:${env.SERVER_PORT}, APP_URL ${env.APP_URL}. The first start compiles the app.`);
+    this.processes.startMany(id, specs);
+    this.launched(id, ['.']);
+    this.updateRoutes();
+  }
+
+  /** Where laravel-vite-plugin writes its hot file: a PHP site's document root, or Laravel Rust's public/. */
+  private hotDir(p: ProjectConfig): string | null {
+    const apps = this.stacks.get(p.id)?.apps ?? [];
+    const php = apps.find((a) => a.docroot !== undefined);
+    if (php) return join(p.path, php.docroot ?? 'public');
+    return apps.some((a) => a.library === 'laravel-rust' && a.dir === '.') ? join(p.path, 'public') : null;
+  }
+
+  /**
    * laravel-vite-plugin writes public/hot as http://[::1]:<port>; point it at
    * the site's own origin instead, so @vite tags load same-origin over HTTPS
    * and the proxy forwards those requests (and the HMR socket) to Vite.
    */
   private watchHotFile(p: ProjectConfig): void {
     this.hotWatchers.get(p.id)?.close();
-    const app = this.stacks.get(p.id)?.apps.find((a) => a.docroot !== undefined);
-    if (!app) return;
-    const dir = join(p.path, app.docroot ?? 'public');
+    const dir = this.hotDir(p);
+    if (!dir) return;
     const hot = join(dir, 'hot');
     const fix = () => {
       try {
@@ -3969,9 +4015,9 @@ export class Herd extends EventEmitter {
    */
   private removeHotFile(id: string): void {
     const p = this.find(id);
-    const app = this.stacks.get(id)?.apps.find((a) => a.docroot !== undefined);
-    if (!p || !app) return;
-    const hot = join(p.path, app.docroot ?? 'public', 'hot');
+    const dir = p ? this.hotDir(p) : null;
+    if (!p || !dir) return;
+    const hot = join(dir, 'hot');
     try {
       if (existsSync(hot) && readFileSync(hot, 'utf8').trim() === this.urlFor(p)) rmSync(hot, { force: true });
     } catch {
@@ -4407,16 +4453,32 @@ export class Herd extends EventEmitter {
     this.processes.log(id, 'sys', `Created ${path}${info?.example ? ` from ${info.example}` : ''}`);
     const laravel = this.stacks.get(id)?.apps.some((a) => a.framework === 'laravel');
     if (laravel && path === '.env' && existsSync(join(p.path, 'vendor/autoload.php'))) await this.envKeyGenerate(id).catch(() => undefined);
-    if (path === '.env' && this.stacks.get(id)?.apps.some((a) => a.library === 'goravel')) await this.envKeyGenerate(id).catch(() => undefined);
+    if (path === '.env' && this.stacks.get(id)?.apps.some((a) => a.library === 'goravel' || a.library === 'laravel-rust')) await this.envKeyGenerate(id).catch(() => undefined);
     this.rescan();
   }
 
-  /** Laravel and Goravel: `artisan key:generate` (a new APP_KEY in .env) with the site's own PHP or Go; output in Logs. */
+  /**
+   * Laravel, Goravel and Laravel Rust: `key:generate` (a new APP_KEY in .env) with the site's own PHP, Go or Rust;
+   * output in Logs.
+   */
   async envKeyGenerate(id: string): Promise<void> {
     const p = this.project(id);
     const goravel = this.stacks.get(id)?.apps.some((a) => a.library === 'goravel');
-    if (!goravel && !this.stacks.get(id)?.apps.some((a) => a.framework === 'laravel')) throw new Error('Not a Laravel or Goravel site');
+    const laravelRust = this.stacks.get(id)?.apps.some((a) => a.library === 'laravel-rust');
+    if (!goravel && !laravelRust && !this.stacks.get(id)?.apps.some((a) => a.framework === 'laravel')) throw new Error('Not a Laravel, Laravel Rust or Goravel site');
     if (!existsSync(join(p.path, '.env'))) throw new Error('Create .env first');
+    if (laravelRust) {
+      if (!this.rustupVer) throw new Error('Rust is not installed: install it on the Rust page first');
+      // The app's own binary writes the key (`laravel key:generate` does the same); the first run compiles it.
+      this.processes.log(id, 'sys', 'cargo run -- key:generate (the first run compiles the app)');
+      const code = await stream(p.path, 'cargo run --quiet -- key:generate --force --no-interaction', (t) => this.processes.log(id, 'sys', t), this.runtimeEnv(p));
+      if (code !== 0) {
+        this.processes.log(id, 'sys', 'key:generate failed; set APP_KEY yourself');
+        throw new Error('cargo run -- key:generate failed: see Logs');
+      }
+      this.rescan();
+      return;
+    }
     if (goravel) {
       if (!this.goChoice(p).binDir) throw new Error('Go is not installed: install it on the Go page first');
       const code = await stream(p.path, 'go run . artisan key:generate', (t) => this.processes.log(id, 'sys', t), this.runtimeEnv(p));
@@ -4526,6 +4588,12 @@ export class Herd extends EventEmitter {
             viteOrigin: this.viteOrigin.get(p.id) ?? null,
             env: { ...(this.envOverrides.get(p.id) ?? {}), ...(this.redisEnv.get(p.id) ?? {}) },
           };
+        } else if (app.library === 'laravel-rust') {
+          // Laravel Rust's Vite, on the site's origin while it runs (as a PHP Laravel's).
+          const vite = stack!.apps.find((a) => a.kind === 'assets' && a.framework === 'vite');
+          if (vite?.port && this.processes.isActive(p.id) && (this.openPorts.get(p.id) ?? []).includes(vite.port)) {
+            route.vite = { port: vite.port, tls: this.viteTls.get(p.id) ?? false, origin: this.viteOrigin.get(p.id) ?? null };
+          }
         }
         return route;
       });
