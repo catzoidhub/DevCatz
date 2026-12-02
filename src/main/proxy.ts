@@ -47,6 +47,8 @@ export interface Route {
   pages?: Record<string, (req: IncomingMessage, res: ServerResponse) => void>;
   /** The site's OpenAPI file at a project-relative path, served by DevCatz (the API tab's Open URL). */
   docFile?(rel: string): string | null;
+  /** Laravel Rust (and any non-PHP site with laravel-vite-plugin): its Vite dev server, served on the site's origin. */
+  vite?: { port: number; tls?: boolean; origin?: string | null };
   /** PHP sites: served by PHP-FPM over FastCGI, static files straight from the document root. */
   php?: {
     docroot: string;
@@ -129,6 +131,21 @@ export class Proxy {
   }
 
   constructor(private certs: CertManager) {
+    // An app behind the proxy that redirects to its own address (http://localhost:<port>/posts/11: Laravel Rust, which
+    // trusts no proxy, and others) sends the browser off the site, to another origin it then refuses. Such a Location
+    // is put back on the site's address, with the scheme the browser came in on.
+    this.proxy.on('proxyRes', (proxyRes, req) => {
+      const route = this.route(req);
+      if (!route?.port) return;
+      // Location, and Inertia's own redirect header.
+      for (const name of ['location', 'x-inertia-location']) {
+        const loc = proxyRes.headers[name];
+        const m = typeof loc === 'string' ? loc.match(/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(\d+)(\/.*)?$/i) : null;
+        if (!m || Number(m[1]) !== route.port) continue;
+        const secure = Boolean((req.socket as { encrypted?: boolean }).encrypted);
+        proxyRes.headers[name] = this.urlBase(secure, String(req.headers.host ?? route.domain)) + (m[2] ?? '/');
+      }
+    });
     this.proxy.on('error', (err, req, res) => {
       const route = this.route(req as IncomingMessage);
       // The app may have moved to the other loopback address (or gone): look again next time.
@@ -222,6 +239,7 @@ export class Proxy {
     const own = route?.pages?.[(req.url ?? '/').split('?')[0]];
     if (own) return own(req, res);
     if (route?.php) return this.servePhp(req, res, route, secure);
+    if (route?.vite && VITE_PATH.test(req.url ?? '')) return this.serveVite(req, res, route, secure);
     if (route?.remote) {
       const r = route.remote;
       // Known down at the last check (every 30 s): say so at once instead of waiting for the system's connect timeout.
@@ -241,6 +259,10 @@ export class Proxy {
     if (route?.php?.vitePort) {
       const scheme = route.php.viteTls ? 'https' : 'http';
       return this.proxy.ws(req, socket, head, { target: `${scheme}://localhost:${route.php.vitePort}`, secure: false });
+    }
+    // Laravel Rust + Vite: only Vite's HMR socket goes to Vite; the app's own sockets go to the app.
+    if (route?.vite && String(req.headers['sec-websocket-protocol'] ?? '').includes('vite-hmr')) {
+      return this.proxy.ws(req, socket, head, { target: `${route.vite.tls ? 'https' : 'http'}://localhost:${route.vite.port}`, secure: false });
     }
     if (route?.remote) return this.proxy.ws(req, socket, head, { target: route.remote.target, changeOrigin: !route.remote.ownHost, secure: !route.remote.insecure });
     if (!route?.port) return socket.destroy();
@@ -383,9 +405,10 @@ export class Proxy {
 
   /** Proxies to Vite, rewriting the dev-server URL laravel-vite-plugin bakes into JS/CSS to the site's origin. */
   private serveVite(req: IncomingMessage, res: ServerResponse, route: Route, secure: boolean): void {
-    const port = route.php!.vitePort!;
+    const v = route.php ? { port: route.php.vitePort!, tls: route.php.viteTls, origin: route.php.viteOrigin } : route.vite!;
+    const port = v.port;
     const origin = this.urlBase(secure, route.domain);
-    const doRequest = route.php!.viteTls ? httpsRequest : httpRequest;
+    const doRequest = v.tls ? httpsRequest : httpRequest;
     const upstream = doRequest(
       {
         host: 'localhost',
@@ -421,7 +444,7 @@ export class Proxy {
             .toString('utf8')
             .replace(new RegExp(`https?://(?:\\[::1\\]|localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0):${port}`, 'g'), origin);
           // laravel-vite-plugin with a Herd/Valet certificate points URLs and the HMR host at <app>.test.
-          const orig = route.php!.viteOrigin;
+          const orig = v.origin;
           if (orig) {
             const u = new URL(orig);
             body = body.split(orig).join(origin);
