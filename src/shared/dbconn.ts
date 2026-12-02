@@ -1,7 +1,8 @@
 import type { DbEngine } from './types';
 
 /** How a connection is written into .env: Laravel's DB_* keys, one URL (Prisma, Node, Go), or a Go-style DSN. */
-export type DbEnvFormat = 'laravel' | 'url' | 'go';
+/** `both`: the separate keys (DB_HOST, DB_PORT … / REDIS_HOST …) and the URL (DATABASE_URL / REDIS_URL) together. */
+export type DbEnvFormat = 'laravel' | 'url' | 'go' | 'laravel-rust' | 'both';
 
 export interface DbConnInput {
   engine: DbEngine;
@@ -40,6 +41,16 @@ export function connectionUrl(c: DbConnInput): string {
 /** The .env entries for a connection in the chosen format. */
 export function connectionEnv(c: DbConnInput, format: DbEnvFormat): Record<string, string> {
   const url = connectionUrl(c);
+  // Laravel Rust (laravel.com/rust): DB_CONNECTION names the connection, DATABASE_URL's scheme picks the driver —
+  // postgres://, mysql://, mariadb:// (MariaDB's own SQL), sqlite:.
+  if (format === 'laravel-rust') {
+    if (c.engine === 'redis' || c.engine === 'valkey') return { REDIS_URL: url };
+    if (c.engine === 'sqlite') return { DB_CONNECTION: 'sqlite', DATABASE_URL: `sqlite://${c.database}?mode=rwc` };
+    if (c.engine === 'postgresql') return { DB_CONNECTION: 'postgres', DATABASE_URL: url.replace(/^postgresql:/, 'postgres:') };
+    if (c.engine === 'mysql') return { DB_CONNECTION: 'mysql', DATABASE_URL: url };
+    if (c.engine === 'mariadb') return { DB_CONNECTION: 'mariadb', DATABASE_URL: url.replace(/^mysql:/, 'mariadb:') };
+    return { DATABASE_URL: url };
+  }
   // Valkey speaks the Redis protocol: same keys and redis:// URL.
   if (c.engine === 'redis' || c.engine === 'valkey') {
     if (format === 'laravel') return { REDIS_HOST: c.host, REDIS_PORT: String(c.port), REDIS_PASSWORD: c.password || 'null' };
