@@ -201,7 +201,7 @@ watch(
 );
 
 // ---------------------------------------------------------------- generator
-type Preview = { files: (DockerFile & { pick: boolean; orig: string })[]; composeFile: string; project: string; options: DockerGenOptions; mrcatzDetected: boolean };
+type Preview = { files: (DockerFile & { pick: boolean; orig: string })[]; composeFile: string; project: string; options: DockerGenOptions; mrcatzDetected: boolean; warnings: string[] };
 const preview = ref<Preview | null>(null);
 const laravel = computed(() => props.project.stack.apps.some((a) => a.framework === 'laravel' || isLaravelNative(a.library)));
 /** Files changed in the preview (by hand or with AI), written as they are. */
@@ -472,6 +472,10 @@ const stateClass = (s: string) => (s === 'running' ? 'badge-success' : s === 'ex
             These are DevCatz's standard files for this stack, not your own: your Dockerfiles may do more (workspaces, shared packages, smaller
             runtime images). Nothing is ticked: tick only what you really want, after comparing with <b>Open</b>.
           </span>
+        </div>
+
+        <div v-for="w in preview?.warnings ?? []" :key="w" role="alert" class="alert alert-warning alert-soft items-start py-2 text-xs">
+          <span>{{ w }}</span>
         </div>
 
         <div v-if="preview" class="space-y-2">

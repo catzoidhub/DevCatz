@@ -137,7 +137,7 @@ export function moreReads(api: HerdApi, scopes: Scopes): ActionDef[] {
     onSite('site_docker_read', 'Read a Docker file', 'A Docker file of a site, secrets masked.', { file: S('The path from site_docker_list_files.', 500) }, ['file'], async (id, a) => masked(await api.dockerReadFile(id, String(a.file)))),
     onSite('site_docker_generate', 'Generate Docker files', 'The Docker files DevCatz would write for a site, secrets masked; which already exist and differ. Writes nothing.', { target: { type: 'string', enum: ['local', 'production'] } }, [], async (id, a) => {
       const g = await api.dockerGenerate(id, { target: (a.target as 'local' | 'production') ?? 'local' });
-      return masked({ composeFile: g.composeFile, project: g.project, files: g.files.map((f) => ({ path: f.path, exists: f.current !== null, same: f.same, content: f.content })) });
+      return masked({ composeFile: g.composeFile, project: g.project, warnings: g.warnings, files: g.files.map((f) => ({ path: f.path, exists: f.current !== null, same: f.same, content: f.content })) });
     }),
     onSite('site_docker_preview', 'Dev compose preview', 'The dev compose file DevCatz would generate for a site, secrets masked.', {}, [], async (id) => masked(await api.dockerDevPreview(id))),
     onSite('site_docker_env', 'Compose environment', 'Where a compose file gets its environment in DoCatz and what it would need; values masked. Changes nothing.', { file: S('The path from site_docker_files.', 500) }, ['file'], async (id, a) => masked({ docatz: await api.dockerDocatzEnv(id, String(a.file)), plan: await api.dockerComposeEnv(id, String(a.file), false).catch((e: Error) => e.message) })),

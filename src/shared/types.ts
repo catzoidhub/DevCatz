@@ -3740,7 +3740,7 @@ export interface HerdApi {
   dockerServices(id: string, file: string): Promise<DockerService[]>;
   /** Preview of the generated Docker setup (nothing is written). */
   /** Without options: the defaults for `target` (local when omitted). */
-  dockerGenerate(id: string, options?: Partial<DockerGenOptions>): Promise<{ files: DockerFile[]; composeFile: string; project: string; options: DockerGenOptions; mrcatzDetected: boolean }>;
+  dockerGenerate(id: string, options?: Partial<DockerGenOptions>): Promise<{ files: DockerFile[]; composeFile: string; project: string; options: DockerGenOptions; mrcatzDetected: boolean; warnings: string[] }>;
   /** Writes the chosen generated files; existing ones only when listed in `overwrite`. */
   /** `edited`: files changed in the preview (by hand or with AI), written instead of the generated content. */
   dockerWrite(id: string, options: DockerGenOptions, paths: string[], overwrite: string[], edited?: Record<string, string>): Promise<string[]>;

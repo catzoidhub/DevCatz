@@ -10,6 +10,7 @@ import { detectStack } from './runtimes';
 import { exePath, isLinux, isMac, isWin, killTree } from './platform';
 import { isLaravelNative, laravelNativeName, type LaravelNative } from '@shared/laravel';
 import { runAsRootLinux, shq } from './linuxadmin';
+import { loopbackBinds } from './loopbackbinds';
 import { docatzAsleep, docatzEngine, docatzEngineEndpoint, docatzEnvFile, docatzEnvPath } from './docatz';
 import { store } from './store';
 
@@ -340,19 +341,23 @@ export async function dockerStatus(): Promise<DockerStatus> {
     const current = all.find((c) => c.current)?.name ?? '';
     const asleep = docatzAsleep();
     const docatzEp = docatzEngineEndpoint();
-    const checked = await Promise.all(
-      all.map(async (c) => {
-        // A unix socket that is not there: that engine is stopped, no need to ask (and wait).
-        const sock = c.endpoint.startsWith('unix://') ? c.endpoint.slice(7) : null;
-        // DoCatz's engine asleep (its context, or the system's socket it uses on Linux): it counts as running, and
-        // asking it would wake it (§47).
-        if (asleep && (c.name === 'docatz' || (!!docatzEp && c.endpoint === docatzEp)))
-          return { ...c, running: true, engine: c.name === 'docatz' ? ('docatz' as DockerEngineId) : engineFromDocker(c.name, c.endpoint, c.description), error: null };
-        const info = sock && !existsSync(sock) ? null : await run('docker', ['--context', c.name, 'info', '--format', '{{.OperatingSystem}}'], { timeout: 8000 });
-        const running = info?.code === 0;
-        return { ...c, running, engine: engineFromDocker(c.name, c.endpoint, `${c.description} ${running ? info!.stdout.trim() : ''}`), error: info && !running ? (info.stderr || info.stdout).trim().split('\n').pop() : null };
-      }),
-    );
+    const check = async (c: (typeof all)[number]) => {
+      // A unix socket that is not there: that engine is stopped, no need to ask (and wait).
+      const sock = c.endpoint.startsWith('unix://') ? c.endpoint.slice(7) : null;
+      // DoCatz's engine asleep (its context, or the system's socket it uses on Linux): it counts as running, and
+      // asking it would wake it (§47).
+      if (asleep && (c.name === 'docatz' || (!!docatzEp && c.endpoint === docatzEp)))
+        return { ...c, running: true, engine: c.name === 'docatz' ? ('docatz' as DockerEngineId) : engineFromDocker(c.name, c.endpoint, c.description), error: null };
+      const info = sock && !existsSync(sock) ? null : await run('docker', ['--context', c.name, 'info', '--format', '{{.OperatingSystem}}'], { timeout: 8000 });
+      const running = info?.code === 0;
+      return { ...c, running, engine: engineFromDocker(c.name, c.endpoint, `${c.description} ${running ? info!.stdout.trim() : ''}`), error: info && !running ? (info.stderr || info.stdout).trim().split('\n').pop() : null };
+    };
+    // Windows: docker CLIs started together finish together (MARK-7, 2026-12-03: Kiri's stopped pipe answers in 0.2 s
+    // alone, 4 s next to three others), so one engine that hangs (Docker Desktop starting or half stopped) took every
+    // context past the 8 s limit, DoCatz's too, and the tab said no engine runs. One at a time there, DoCatz first.
+    const checked: Awaited<ReturnType<typeof check>>[] = [];
+    if (isWin) for (const c of [...all].sort((a, b) => Number(b.name === 'docatz') - Number(a.name === 'docatz'))) checked.push(await check(c));
+    else checked.push(...(await Promise.all(all.map(check))));
     for (const c of checked) contextEngine.set(c.name, c.engine);
     const installedIds = new Set(installed.map((e) => e.id));
     // One entry per engine socket: `default` is often /var/run/docker.sock, a link to another engine's socket. A stopped
@@ -1559,10 +1564,22 @@ function laravelExtra(kind: 'worker' | 'scheduler', base: string[]): string[] {
   ];
 }
 
+/** Served Rust / Go apps (not Laravel Rust / Go, which take SERVER_HOST) that bind a loopback address in code. */
+function loopbackWarnings(p: ProjectConfig, stack: StackInfo): string[] {
+  const out: string[] = [];
+  for (const a of servedApps(stack)) {
+    if ((a.framework !== 'rust' && a.framework !== 'go') || isLaravelNative(a.library)) continue;
+    const hits = loopbackBinds(join(p.path, a.dir), a.framework);
+    if (hits.length)
+      out.push(`${a.dir === '.' ? a.name : a.dir}: ${hits.join(', ')} listens on 127.0.0.1 in the code, so nothing outside its container can reach it. Listen on 0.0.0.0 (or read the address from an environment variable) before Up.`);
+  }
+  return out;
+}
+
 export function generate(
   input: GenerateInput,
   opts: DockerGenOptions,
-): { files: DockerFile[]; composeFile: string; project: string; options: DockerGenOptions; mrcatzDetected: boolean } {
+): { files: DockerFile[]; composeFile: string; project: string; options: DockerGenOptions; mrcatzDetected: boolean; warnings: string[] } {
   const { p, stack } = input;
   const ctx: Ctx = {
     opts,
@@ -1831,6 +1848,7 @@ export function generate(
     project: projectName(p, composePaths[0]),
     options: opts,
     mrcatzDetected: usesMrcatz(p.path, stack),
+    warnings: loopbackWarnings(p, stack),
     files: files.map((f) => {
       const abs = join(p.path, f.path);
       const current = existsSync(abs) ? readFileSync(abs, 'utf8') : null;
@@ -2079,12 +2097,51 @@ async function envOverride(root: string, file: string, project: string | null, w
     // win — only 127.0.0.1 / localhost hosts change, everything else set in DoCatz stays as it is.
     local = loopbackToHost({ ...readEnvFiles(join(root, '.env')), ...readEnvFiles(docatz) });
   }
+  // A variable the stack already points at one of its own services (.env.docker's DATABASE_URL=…@db:5432/…) keeps
+  // that value, over this computer's from .env and over a DoCatz .env copied from it: the generated db / redis
+  // services are what a local test runs on, on every platform. With the project's own .env (no .env.docker), its
+  // 127.0.0.1 hosts still go to this computer. Found in the Ubuntu VM (laravel-go-demo, 2026-12-03: "lookup
+  // host.docker.internal … no such host"); on the Mac the same override had sent the test to the Mac's database.
+  const stackEnv: Record<string, string> = {};
+  {
+    const ownValue = (k: string): string | null => {
+      for (const [, d] of services) {
+        const v = d.environment?.[k];
+        if (typeof v === 'string' && v.trim() !== '' && !/127\.0\.0\.1|localhost|\[::1\]|host\.docker\.internal/i.test(v)) return v;
+      }
+      return null;
+    };
+    for (const k of Object.keys(local)) {
+      const v = ownValue(k);
+      if (v !== null) {
+        stackEnv[k] = v;
+        delete local[k];
+      }
+    }
+    if (docatz)
+      for (const [k, v] of Object.entries(readEnvFiles(docatz))) {
+        const own = /host\.docker\.internal/i.test(v) ? ownValue(k) : null;
+        if (own !== null) stackEnv[k] = own;
+      }
+    if (Object.keys(stackEnv).length) notes.push(`${Object.keys(stackEnv).join(', ')}: the stack's own services (from .env.docker)`);
+  }
   if (Object.keys(local).length) {
     const f = join(dir, `${name}.local-hosts.env`);
     writeFileSync(f, `# Written by DevCatz before each run here: .env hosts on this computer, as containers reach them.\n${Object.entries(local).map(([k, v]) => `${k}=${v}`).join('\n')}\n`, { mode: 0o600 });
     envFiles.push(f);
     notes.push(`Containers reach this computer's ${Object.keys(local).join(', ')} through host.docker.internal (for this test only; .env${docatz ? ' and the DoCatz .env stay' : ' stays'} unchanged)`);
   }
+  if (Object.keys(stackEnv).length) {
+    // Last, so it wins over the DoCatz .env and this computer's hosts.
+    const f = join(dir, `${name}.stack-services.env`);
+    writeFileSync(f, `# Written by DevCatz before each run here: variables the stack's own services answer.\n${Object.entries(stackEnv).map(([k, v]) => `${k}=${v}`).join('\n')}\n`, { mode: 0o600 });
+    envFiles.push(f);
+  }
+  // Linux: what still names this computer needs host-gateway (Docker Engine has no host.docker.internal of its own).
+  const linuxGateway =
+    isLinux &&
+    [...Object.values(local), ...(docatz ? Object.entries(readEnvFiles(docatz)).filter(([k]) => !(k in stackEnv)).map(([, v]) => v) : [])].some((v) => /host\.docker\.internal/i.test(v));
+  if (linuxGateway) notes.push("Containers reach this computer through host-gateway (the Docker bridge, 172.17.0.1): a service DevCatz runs there must listen on that address too, not on 127.0.0.1 only");
   if (gateway) notes.push(...(await hostReachNotes({ ...readEnvFiles(join(root, '.env')), ...(docatz ? readEnvFiles(docatz) : {}), ...local }, services.map(([, d]) => d.environment ?? {}))));
   // A worktree runs next to its main site: a fixed container_name gets the worktree's name, and published ports are
   // left out (both would clash with the main site's containers); its containers are reached by their engine names.
@@ -2095,7 +2152,7 @@ async function envOverride(root: string, file: string, project: string | null, w
     if (envFiles.length) lines.push('    env_file:', ...envFiles.map((f) => `      - ${JSON.stringify(f)}`));
     // Compose reports them as `name=ip`; a service that sets host.docker.internal itself keeps its own.
     const hosts = Array.isArray(def.extra_hosts) ? def.extra_hosts.map((h) => h.split(/[=:]/)[0]) : Object.keys(def.extra_hosts ?? {});
-    if (gateway && !hosts.includes('host.docker.internal')) lines.push('    extra_hosts:', '      - "host.docker.internal:host-gateway"');
+    if ((gateway || linuxGateway) && !hosts.includes('host.docker.internal')) lines.push('    extra_hosts:', '      - "host.docker.internal:host-gateway"');
     if (worktree && def.container_name) {
       lines.push(`    container_name: ${JSON.stringify(`${def.container_name}-${worktree}`)}`);
       renamed.push(def.container_name);
