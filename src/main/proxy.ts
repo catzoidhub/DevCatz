@@ -143,7 +143,9 @@ export class Proxy {
         const m = typeof loc === 'string' ? loc.match(/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(\d+)(\/.*)?$/i) : null;
         if (!m || Number(m[1]) !== route.port) continue;
         const secure = Boolean((req.socket as { encrypted?: boolean }).encrypted);
-        proxyRes.headers[name] = this.urlBase(secure, String(req.headers.host ?? route.domain)) + (m[2] ?? '/');
+        // urlBase adds the proxy's port itself (:8443 when clean URLs are off): the Host header's own port goes.
+        const host = (req.headers.host ?? '').replace(/:\d+$/, '').replace(/\.$/, '').toLowerCase() || route.domain;
+        proxyRes.headers[name] = this.urlBase(secure, host) + (m[2] ?? '/');
       }
     });
     this.proxy.on('error', (err, req, res) => {
