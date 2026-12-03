@@ -204,6 +204,9 @@ const NEST_SWAGGER_BLOCK = /^[ \t]*\/\/ OpenAPI document at \/docs-json[^\n]*\n[
  * Owns the projects (linked + parked), their runtime state, the proxy and
  * the certificates. Emits `change` whenever the UI should refresh.
  */
+/** Why a site runs this Node, for its log: `matches >=20.19` when the project's .nvmrc / engines picked it. */
+const nodeReason = (c: { reason: string; spec: string | null }) => (c.reason === 'nvmrc' && c.spec ? `matches ${c.spec}` : c.reason);
+
 export class Herd extends EventEmitter {
   readonly processes = new ProcessManager();
   readonly certs = new CertManager();
@@ -1441,7 +1444,7 @@ export class Herd extends EventEmitter {
         throw new Error(NO_NODE);
       }
       if (node.missing) this.processes.log(id, 'sys', `Node ${node.spec} (from the project) is not installed; install it under Node.js.`);
-      if (node.version) this.processes.log(id, 'sys', `Using Node ${node.version} (${node.reason})`);
+      if (node.version) this.processes.log(id, 'sys', `Using Node ${node.version} (${nodeReason(node)})`);
     }
     if (this.hasGo(p)) {
       const go = this.goChoice(p);
@@ -3956,7 +3959,7 @@ export class Herd extends EventEmitter {
         this.processes.log(id, 'sys', NO_NODE);
         throw new Error(NO_NODE);
       }
-      this.processes.log(id, 'sys', `Using Node ${node.version} (${node.reason}) for Vite`);
+      this.processes.log(id, 'sys', `Using Node ${node.version} (${nodeReason(node)}) for Vite`);
       const command = vite.command ?? 'npx vite';
       specs.push({ label: 'vite', cwd: p.path, command: `${command}${command.startsWith('npm run') ? ' --' : ''} --port ${vite.port} --strictPort --host 127.0.0.1`, env: base });
       this.watchHotFile(p);

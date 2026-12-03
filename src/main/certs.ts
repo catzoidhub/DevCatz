@@ -206,7 +206,11 @@ export class CertManager {
     if (isWin) {
       // The user's own store, no admin: Windows shows its "Install this certificate?" confirmation.
       const r = await run('certutil', ['-user', '-addstore', 'Root', this.caPath], { timeout: 120_000 });
-      return { ok: r.code === 0, message: (r.stderr || r.stdout).trim() };
+      if (r.code === 0) return { ok: true, message: '' };
+      // certutil prints its progress ("Root …", "Signature matches Public Key") before the confirmation: that is no
+      // reason. Declined, or left unanswered for two minutes (MARK-7, 2026-12-03), nothing is added.
+      if (await this.isTrusted().catch(() => false)) return { ok: true, message: '' };
+      return { ok: false, message: 'Windows asked "Do you want to install this certificate?" and got no Yes (declined, or no answer within 2 minutes). Nothing was changed: try again and choose Yes.' };
     }
     const { code, stderr } = await run(
       'security',
