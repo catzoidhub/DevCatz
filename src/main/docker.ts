@@ -944,7 +944,8 @@ function laravelNativeDockerfile(ctx: Ctx, a: AppInfo, lib: LaravelNative): stri
     // Laravel Rust reads the app's views (resources/views/app.html, Inertia's root) from disk; Laravel Go embeds them.
     ...(!go && existsSync(join(root, 'resources', 'views')) ? ['COPY --from=build /src/resources/views ./resources/views'] : []),
     ...(existsSync(join(root, 'lang')) ? ['COPY --from=build /src/lang ./lang'] : []),
-    'RUN mkdir -p storage/app storage/logs && chown -R app:app storage',
+    // /app itself too: a SQLite file next to the binary needs its folder for the journal.
+    'RUN mkdir -p storage/app storage/logs && chown -R app:app storage && chown app /app',
     'USER app',
     'ENV APP_ENV=production SERVER_HOST=0.0.0.0 SERVER_PORT=8080 PORT=8080',
     'EXPOSE 8080',
@@ -992,6 +993,8 @@ function goDockerfile(ctx: Ctx, a: AppInfo): string {
     // Goravel reads these beside the binary at run time; its .env comes from compose.
     ...(goravel ? ['COPY --from=build /src/public ./public', 'COPY --from=build /src/resources ./resources'] : []),
     ...(uploads ? ['RUN mkdir -p uploads && chown -R app:app uploads'] : []),
+    // A SQLite file named relative to the working folder (and its journal) is written in /app.
+    'RUN chown app /app',
     'USER app',
     `ENV ${/gin-gonic\/gin/.test(goMod) ? 'GIN_MODE=release ' : ''}${portEnv}`,
     'EXPOSE 8080',
@@ -1056,6 +1059,8 @@ function rustDockerfile(ctx: Ctx, a: AppInfo): string {
     'WORKDIR /app',
     'COPY --from=build /out/ /app/',
     ...(loco ? ['COPY --from=build /src/config /app/config'] : []),
+    // A SQLite file named relative to the working folder (sqlx's `sqlite://app.db`) and its journal are written here.
+    'RUN chown app /app',
     'USER app',
     `ENV ${env.join(' ')}`,
     'EXPOSE 8080',
@@ -1464,10 +1469,20 @@ function sqliteOf(ctx: Ctx, a: AppInfo): SqliteDb | null {
     const rel = isAbsolute(raw) ? inside(raw) : posix.normalize(posix.join(base, raw));
     return rel && !rel.startsWith('..') ? { ...split(rel), key: 'DATABASE_URL', value: (path) => `file:${path}` } : null;
   }
-  const sa = url.match(/^sqlite(?:\+\w+)?:\/\/\/(.+)$/);
+  // SQLAlchemy: `sqlite:///app.db` is relative, `sqlite:////abs/app.db` absolute.
+  const sa = ctx.stack.runtime === 'python' ? url.match(/^sqlite(?:\+\w+)?:\/\/\/(.+)$/) : null;
   if (sa) {
     const rel = sa[1].startsWith('/') ? inside(sa[1]) : sa[1].replace(/^\.\//, '');
     return rel ? { ...split(rel), key: 'DATABASE_URL', value: (path) => `sqlite:///${path}` } : null;
+  }
+  // sqlx, Laravel Rust and Laravel Go: the path follows `sqlite://` (or `sqlite:`): `sqlite://notes.db?mode=rwc`,
+  // `sqlite:///Users/me/app/database/app.sqlite`, `sqlite:C:/Users/me/app/app.sqlite`. The query (`?mode=rwc`) stays.
+  const sx = ctx.stack.runtime !== 'python' ? url.match(/^sqlite:(?:\/\/)?([^?]+)(\?.*)?$/) : null;
+  if (sx && sx[1] !== ':memory:') {
+    const raw = sx[1];
+    const rel = isAbsolute(raw) || /^[A-Za-z]:[\\/]/.test(raw) ? inside(raw) : raw.replace(/^\.\//, '');
+    const query = sx[2] ?? '';
+    return rel ? { ...split(rel), key: 'DATABASE_URL', value: (path) => `sqlite://${path}${query}` } : null;
   }
   if (a.framework === 'django' && existsSync(join(root, 'db.sqlite3'))) return { dir: '.', file: 'db.sqlite3', key: null, value: (path) => path };
   return null;
@@ -1514,11 +1529,13 @@ const appRoot = (a: AppInfo) => (isPhpFramework(a.framework) ? '/var/www/html' :
 function withSqliteFolder(dockerfile: string, file: string, php: boolean): string {
   const lines = dockerfile.split('\n');
   const make = `mkdir -p /data/sqlite && touch /data/sqlite/${file}`;
-  const add = php ? ['USER root', `RUN ${make} && chown -R www-data:www-data /data/sqlite`, 'USER www-data'] : [`RUN ${make}`];
   // Before the final stage's CMD / EXPOSE.
   const lastFrom = lines.map((l) => l.startsWith('FROM ')).lastIndexOf(true);
   let at = lines.findIndex((l, i) => i > lastFrom && /^(CMD|EXPOSE|ENTRYPOINT)\b/.test(l));
   if (at < 0) at = lines.length;
+  // The stage's user by then (`USER app` in the Go / Rust images): it cannot create /data, so root makes the folder for it.
+  const user = php ? 'www-data' : lines.slice(lastFrom, at).reverse().find((l) => /^USER\s+\S/.test(l))?.split(/\s+/)[1];
+  const add = user && user !== 'root' ? ['USER root', `RUN ${make} && chown -R ${user} /data/sqlite`, `USER ${user}`] : [`RUN ${make}`];
   lines.splice(at, 0, ...add);
   return lines.join('\n');
 }
