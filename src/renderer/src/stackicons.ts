@@ -206,8 +206,8 @@ export const STACK_ICONS: Record<string, StackIcon> = {
 };
 /**
  * Laravel outside PHP: Laravel's mark in the language's own colour, so each reads apart from PHP Laravel's red —
- * Rust's orange (Ferris, #F74C00) and Go's gopher blue.
+ * Rust's (#DEA584, as on catzoid.com/brand/stacks/rust.svg) and Go's gopher blue.
  */
-STACK_ICONS['laravel-rust'] = { ...STACK_ICONS.laravel, title: 'Laravel Rust', color: '#F74C00' };
+STACK_ICONS['laravel-rust'] = { ...STACK_ICONS.laravel, title: 'Laravel Rust', color: '#DEA584' };
 STACK_ICONS['laravel-go'] = { ...STACK_ICONS.laravel, title: 'Laravel Go', color: STACK_ICONS.go?.color ?? '#00ADD8' };
 
