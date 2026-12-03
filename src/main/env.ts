@@ -298,6 +298,29 @@ export async function portOwner(port: number): Promise<string | null> {
   return pid ? `${name ?? 'process'} (pid ${pid})` : null;
 }
 
+/**
+ * Windows: another program holding a port on both loopbacks (127.0.0.1 / 0.0.0.0 and ::1 / ::), so port forwarding
+ * cannot listen there — e.g. wslrelay.exe when a WSL distro or Docker Desktop publishes 443. The IP Helper's own
+ * forwarding (svchost) and DevCatz do not count. `name (pid 123)`, or null when either loopback is free.
+ */
+export async function winPortBlocker(port: number): Promise<string | null> {
+  if (!isWin) return null;
+  const rows = [
+    ...(await run('netstat', ['-ano', '-p', 'TCP'], { timeout: 10_000 })).stdout.split(/\r?\n/),
+    ...(await run('netstat', ['-ano', '-p', 'TCPv6'], { timeout: 10_000 })).stdout.split(/\r?\n/),
+  ]
+    .map((l) => l.trim().split(/\s+/))
+    .filter((c) => c[3] === 'LISTENING' && c[1]?.endsWith(`:${port}`));
+  const v4 = rows.find((c) => /^(127\.0\.0\.1|0\.0\.0\.0):/.test(c[1]));
+  const v6 = rows.find((c) => /^\[(::1|::)\]:/.test(c[1]));
+  if (!v4 || !v6) return null;
+  const names = await Promise.all(
+    [...new Set([v4[4], v6[4]])].map(async (pid) => ({ pid, name: (await run('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { timeout: 10_000 })).stdout.match(/^"([^"]+)"/)?.[1] ?? 'process' })),
+  );
+  const other = names.find((n) => !/^(svchost|DevCatz)\.exe$/i.test(n.name) && Number(n.pid) !== process.pid);
+  return other ? `${other.name} (pid ${other.pid})` : null;
+}
+
 /** Who has a UDP port (DNS): Windows — netstat, plus the service inside svchost; macOS — lsof. */
 export async function udpPortOwner(port: number, host?: string): Promise<{ name: string; pid: string; service?: string } | null> {
   if (isWin) {

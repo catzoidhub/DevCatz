@@ -25,7 +25,7 @@ import { DB_TASK_LABELS, dbStatus, runDbAction, stream } from './database';
 import { detectPackageManager, readEnvFiles, readJson, readText, runScriptCommand, slugify, type PackageJson } from './detect';
 import { readCargo } from './runtimes/rust';
 import { detectStack, isLinkableDir, isProjectDir } from './runtimes';
-import { getShellEnv, hasCommand, isListening, isPortOpen, portOwner, run, setUserPath } from './env';
+import { getShellEnv, hasCommand, isListening, isPortOpen, portOwner, run, setUserPath, winPortBlocker } from './env';
 import { exe, isLinux, isWin, joinPath, pathKey, samePath, shellCommand, splitPath } from './platform';
 import { lookup } from 'node:dns/promises';
 import { ProcessManager } from './processes';
@@ -204,6 +204,10 @@ const NEST_SWAGGER_BLOCK = /^[ \t]*\/\/ OpenAPI document at \/docs-json[^\n]*\n[
  * Owns the projects (linked + parked), their runtime state, the proxy and
  * the certificates. Emits `change` whenever the UI should refresh.
  */
+/** Port 443 held by another program (Windows): who, what usually causes it, and that :8443 keeps working. */
+const portTakenMessage = (owner: string) =>
+  `Port 443 is taken by ${owner}${/wslrelay|com\.docker|vpnkit/i.test(owner) ? ': a WSL distro or Docker Desktop publishes it (a container or server with port 443, often 80 too)' : ''}. Stop it, then try again; until then sites stay on :${store.settings.httpsPort}.`;
+
 /** Why a site runs this Node, for its log: `matches >=20.19` when the project's .nvmrc / engines picked it. */
 const nodeReason = (c: { reason: string; spec: string | null }) => (c.reason === 'nvmrc' && c.spec ? `matches ${c.spec}` : c.reason);
 
@@ -5537,6 +5541,10 @@ export class Herd extends EventEmitter {
       'Check that sites answer without :' + store.settings.httpsPort,
     ];
     return this.setupSteps('urls', 'Turning on names without a port', steps, async (step) => {
+      // Windows: a program on 443 on both loopbacks leaves the forwarding nowhere to listen; say who, before the
+      // administrator prompt (wslrelay held 127.0.0.1 and ::1 on MARK-7, 2026-12-03).
+      const blocker = await winPortBlocker(443);
+      if (blocker) throw new Error(portTakenMessage(blocker));
       // Only take 127.0.0.1:80/443 when nothing else (Laravel Herd's nginx) listens there.
       const ours = cleanUrlsCoverIpv4();
       const ipv4 = {
@@ -5550,7 +5558,10 @@ export class Herd extends EventEmitter {
       this.cleanUrls = await cleanUrlsWorking();
       this.cleanHttp = await cleanHttpWorking();
       this.changed();
-      if (!this.cleanUrls) throw new Error('The forwarding is installed, but https://<site>.localhost does not answer yet: try again in a moment, or see Settings → General');
+      if (!this.cleanUrls) {
+        const taken = await winPortBlocker(443);
+        throw new Error(taken ? portTakenMessage(taken) : 'The forwarding is installed, but https://<site>.localhost does not answer yet: try again in a moment, or see Settings → General');
+      }
       return this.cleanUrls;
     }, 'Names without a port are on');
   }
