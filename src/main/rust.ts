@@ -1,7 +1,7 @@
 import { shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { InstalledRust, RemoteRust, RuntimeInstallProgress, RustToolId, RustToolState } from '@shared/types';
 import { killOnCancel } from './cancel';
@@ -34,8 +34,15 @@ export const cargoBin = () => join(cargoHome(), 'bin');
 export const solanaBin = () => join(homedir(), '.local', 'share', 'solana', 'install', 'active_release', 'bin');
 const avmBin = () => join(homedir(), '.avm', 'bin');
 
-/** Folders the Rust tools live in, for PATH: cargo's bin (rustup, cargo, cargo-installed CLIs), Solana, avm. */
-export const rustPathDirs = () => [cargoBin(), solanaBin(), avmBin()];
+/**
+ * Windows on Arm: Visual Studio's clang (the "C++ Clang tools" of the Build Tools), found by linkerMissing. Crates
+ * with C or assembly for aarch64-pc-windows-msvc call `clang` itself — ring (rustls, so Laravel Rust and most web
+ * servers) among them — and MSVC alone cannot build them.
+ */
+let clangBin: string | null = null;
+
+/** Folders the Rust tools live in, for PATH: cargo's bin (rustup, cargo, cargo-installed CLIs), Solana, avm, and Windows on Arm's clang. */
+export const rustPathDirs = () => [cargoBin(), solanaBin(), avmBin(), ...(clangBin ? [clangBin] : [])];
 
 export function rustEnv(): Record<string, string> {
   const env = getShellEnv();
@@ -91,7 +98,12 @@ const vswhere = () => join(process.env['ProgramFiles(x86)'] || 'C:\\Program File
  * it every build fails.
  */
 export async function linkerMissing(arm = false): Promise<boolean> {
-  if (isWin) return !(await vsWithCpp(arm));
+  if (isWin) {
+    if (!(await vsWithCpp(arm))) return true;
+    if (!arm) return false;
+    clangBin = await vsClang();
+    return !clangBin;
+  }
   if (isLinux) return (await run('which', ['cc'], { timeout: 10_000 })).code !== 0;
 
   return (await run('xcode-select', ['-p'], { timeout: 10_000 })).code !== 0;
@@ -99,6 +111,19 @@ export async function linkerMissing(arm = false): Promise<boolean> {
 
 /** MSVC's C++ tools for the toolchain's own CPU: x64, or ARM64 on a Windows on Arm PC (rustup picks aarch64 there). */
 const vcComponent = (arm: boolean) => (arm ? 'Microsoft.VisualStudio.Component.VC.Tools.ARM64' : 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64');
+
+/** Visual Studio's C++ Clang tools: what crates such as ring compile their C with for Windows on Arm. */
+const CLANG_COMPONENT = 'Microsoft.VisualStudio.Component.VC.Llvm.Clang';
+
+/** The bin folder of Visual Studio's clang (ARM64 build first), or null when the component is not installed. */
+async function vsClang(): Promise<string | null> {
+  if (!existsSync(vswhere())) return null;
+  const r = await run(vswhere(), ['-latest', '-products', '*', '-requires', CLANG_COMPONENT, '-property', 'installationPath'], { timeout: 15_000 });
+  const root = r.stdout.trim();
+  if (!root) return null;
+  const llvm = join(root, 'VC', 'Tools', 'Llvm');
+  return [join(llvm, 'ARM64', 'bin'), join(llvm, 'bin'), join(llvm, 'x64', 'bin')].find((d) => existsSync(join(d, 'clang.exe'))) ?? null;
+}
 
 /** The Visual Studio / Build Tools folder that has the C++ tools Rust links with, or null. */
 async function vsWithCpp(arm: boolean): Promise<string | null> {
@@ -143,7 +168,8 @@ export async function installBuildTools(progress: (p: RuntimeInstallProgress) =>
     const existing = await buildToolsPath();
     const args = [
       ...(existing ? ['modify', '--installPath', `"${existing}"`] : []),
-      ...['--passive', '--wait', '--norestart', '--add', 'Microsoft.VisualStudio.Workload.VCTools', '--add', vcComponent(arm), '--includeRecommended'],
+      // --nocache: the downloaded packages (GBs) go once installed; a later modify downloads what it needs.
+      ...['--passive', '--wait', '--norestart', '--nocache', '--add', 'Microsoft.VisualStudio.Workload.VCTools', '--add', vcComponent(arm), ...(arm ? ['--add', CLANG_COMPONENT] : []), '--includeRecommended'],
     ]
       .map((a) => `'${a}'`)
       .join(',');
@@ -151,10 +177,34 @@ export async function installBuildTools(progress: (p: RuntimeInstallProgress) =>
     const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 3 * 3600_000 });
     // 3010: installed, a restart finishes it; 1223: the administrator prompt was declined.
     if (r.code === 1223) throw new Error('Cancelled');
-    if (r.code !== 0 && r.code !== 3010) throw new Error(`The Build Tools installer stopped (exit ${r.code})${r.stderr.trim() ? `: ${r.stderr.trim()}` : ''}`);
+    if (r.code !== 0 && r.code !== 3010) {
+      const why = installerReason(r.code) ?? r.stderr.trim();
+      throw new Error(`The Build Tools installer stopped (exit ${r.code})${why ? `: ${why}` : ''}`);
+    }
     progress({ version: 'Build Tools', phase: 'done', received: 0, total: 0 });
   } finally {
     removeTemp(tmp);
+  }
+}
+
+/**
+ * Why the Visual Studio Installer gave up, in words: its exit code says little (1 for a leftover folder from an
+ * install that stopped half way, 0x80070070 for a full disk), its newest log in %TEMP% says what happened.
+ */
+function installerReason(code: number): string | null {
+  if (code === 0x80070070 || code === -2147024784) return 'the disk is full: free a few GB on the system drive and try again';
+  try {
+    const dir = tmpdir();
+    const log = readdirSync(dir).filter((f) => /^dd_installer_\d+\.log$/.test(f)).sort().pop();
+    if (!log) return null;
+    const lines = readFileSync(join(dir, log), 'utf8').split(/\r?\n/);
+    const hit = lines.reverse().find((l) => /cannot be installed to a nonempty directory|not enough (disk )?space|\bError: /i.test(l));
+    if (!hit) return null;
+    const text = hit.replace(/^\[[^\]]*\]\[[^\]]*\]\s*(Warning:|Error:)?\s*/, '').trim();
+    const dirMatch = /nonempty directory '([^']+)'/.exec(text);
+    return dirMatch ? `${dirMatch[1]} is left over from an install that stopped half way; delete that folder and try again` : text;
+  } catch {
+    return null;
   }
 }
 

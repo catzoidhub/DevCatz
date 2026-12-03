@@ -119,7 +119,7 @@ async function checkTools() {
       <div class="min-w-48 flex-1">
         <div class="font-medium">The Visual Studio Build Tools (C++) are missing</div>
         <div class="text-xs opacity-80">
-          Rust on Windows links programs with Microsoft’s linker. DevCatz downloads Microsoft’s installer (signature checked) with the C++ tools; Windows asks for administrator
+          Rust on Windows links programs with Microsoft’s linker (and on Windows on Arm compiles crates such as ring with its Clang). DevCatz downloads Microsoft’s installer (signature checked) with the C++ tools; Windows asks for administrator
           rights, then the Visual Studio Installer shows its progress (a few GB).
         </div>
       </div>
