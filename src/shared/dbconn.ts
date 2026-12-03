@@ -45,7 +45,8 @@ export function connectionEnv(c: DbConnInput, format: DbEnvFormat): Record<strin
   // postgres://, mysql://, mariadb:// (MariaDB's own SQL), sqlite:.
   if (format === 'laravel-rust') {
     if (c.engine === 'redis' || c.engine === 'valkey') return { REDIS_URL: url };
-    if (c.engine === 'sqlite') return { DB_CONNECTION: 'sqlite', DATABASE_URL: `sqlite://${c.database}?mode=rwc` };
+    // Forward slashes: a Windows path's backslashes are no part of a URL.
+    if (c.engine === 'sqlite') return { DB_CONNECTION: 'sqlite', DATABASE_URL: `sqlite://${c.database.replace(/\\/g, '/')}?mode=rwc` };
     if (c.engine === 'postgresql') return { DB_CONNECTION: 'postgres', DATABASE_URL: url.replace(/^postgresql:/, 'postgres:') };
     if (c.engine === 'mysql') return { DB_CONNECTION: 'mysql', DATABASE_URL: url };
     if (c.engine === 'mariadb') return { DB_CONNECTION: 'mariadb', DATABASE_URL: url.replace(/^mysql:/, 'mariadb:') };
@@ -57,7 +58,9 @@ export function connectionEnv(c: DbConnInput, format: DbEnvFormat): Record<strin
     if (c.engine === 'redis' || c.engine === 'valkey') return { REDIS_URL: url };
     if (c.engine === 'sqlite') {
       const path = c.database.replace(/\\/g, '/');
-      return { DATABASE_URL: `sqlite://${path.startsWith('/') ? '' : '/'}${path}` };
+      // Laravel Go drops `//` and opens the rest: /data/app.sqlite is absolute, but on Windows /C:/… is not (it
+      // would be joined to the app's folder), so a drive path goes in as sqlite:C:/…
+      return { DATABASE_URL: /^[A-Za-z]:\//.test(path) ? `sqlite:${path}` : `sqlite://${path.startsWith('/') ? '' : '/'}${path}` };
     }
     if (c.engine === 'postgresql') return { DATABASE_URL: url.replace(/^postgresql:/, 'postgres:') };
     if (c.engine === 'mariadb') return { DATABASE_URL: url.replace(/^mysql:/, 'mariadb:') };

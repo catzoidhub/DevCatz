@@ -10,9 +10,12 @@ describe('database .env formats', () => {
     expect(connectionEnv(pg, 'laravel-go')).toEqual({ DATABASE_URL: 'postgres://postgres@127.0.0.1:5432/demo' });
     expect(connectionEnv({ ...pg, engine: 'mariadb', port: 3306, user: 'root' }, 'laravel-go')).toEqual({ DATABASE_URL: 'mariadb://root@127.0.0.1:3306/demo' });
   });
-  test('Laravel Go SQLite: an absolute path as sqlite:///', () => {
+  test('Laravel Rust SQLite: forward slashes on Windows', () => {
+    expect(connectionEnv({ ...pg, engine: 'sqlite', database: 'C:\\data\\app.sqlite' }, 'laravel-rust')).toEqual({ DB_CONNECTION: 'sqlite', DATABASE_URL: 'sqlite://C:/data/app.sqlite?mode=rwc' });
+  });
+  test('Laravel Go SQLite: an absolute path as sqlite:///, a Windows drive path as sqlite:C:/', () => {
     expect(connectionEnv({ ...pg, engine: 'sqlite', database: '/data/app.sqlite' }, 'laravel-go')).toEqual({ DATABASE_URL: 'sqlite:///data/app.sqlite' });
-    expect(connectionEnv({ ...pg, engine: 'sqlite', database: 'C:\\data\\app.sqlite' }, 'laravel-go')).toEqual({ DATABASE_URL: 'sqlite:///C:/data/app.sqlite' });
+    expect(connectionEnv({ ...pg, engine: 'sqlite', database: 'C:\\data\\app.sqlite' }, 'laravel-go')).toEqual({ DATABASE_URL: 'sqlite:C:/data/app.sqlite' });
   });
   test('Redis is REDIS_URL for both', () => {
     expect(connectionEnv({ ...pg, engine: 'redis', port: 6379 }, 'laravel-go')).toEqual({ REDIS_URL: 'redis://127.0.0.1:6379' });
