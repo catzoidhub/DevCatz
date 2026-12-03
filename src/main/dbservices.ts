@@ -567,7 +567,13 @@ export class DbServiceManager {
     if (c.engine === 'mysql' || c.engine === 'mariadb') {
       await client(mysqlClient(bin.root), [...mysqlClientArgs(c), '-e', `CREATE DATABASE IF NOT EXISTS \`${name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`], { MYSQL_PWD: c.password });
     } else if (c.engine === 'postgresql') {
-      await client(binOf(bin.root, 'psql'), [...psqlArgs(c), '-c', `CREATE DATABASE "${name}"`], { PGPASSWORD: c.password });
+      try {
+        await client(binOf(bin.root, 'psql'), [...psqlArgs(c), '-c', `CREATE DATABASE "${name}"`], { PGPASSWORD: c.password }, 120_000);
+      } catch (e) {
+        // A first run of a just-downloaded psql.exe (Windows: Defender scanning it) once ran out of time after the
+        // database was made, with no output at all (MARK-7, 2026-12-03): what counts is whether it is there now.
+        if (!(await this.databases(id).catch(() => [] as string[])).includes(name)) throw e;
+      }
     } else {
       throw new Error(`${DB_ENGINES[c.engine].name} creates databases on first use`);
     }

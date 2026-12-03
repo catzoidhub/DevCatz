@@ -226,9 +226,11 @@ function stream(cmd: string, args: string[], cwd: string, onLine: (l: string) =>
 }
 
 /** stdout of a client command (mysql / psql), throwing with its stderr. */
-export async function client(cmd: string, args: string[], env: Record<string, string> = {}): Promise<string> {
-  const r = await run(cmd, args, { timeout: 30_000, env });
-  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().split('\n').slice(-3).join('\n') || `${cmd} failed`);
+export async function client(cmd: string, args: string[], env: Record<string, string> = {}, timeout = 30_000): Promise<string> {
+  const r = await run(cmd, args, { timeout, env });
+  const name = cmd.split(/[\\/]/).pop();
+  // No output at all: it was most likely stopped at the time limit.
+  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().split('\n').slice(-3).join('\n') || `${name} stopped without a message (it may have run out of its ${Math.round(timeout / 1000)} s)`);
   return r.stdout;
 }
 
