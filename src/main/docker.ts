@@ -8,6 +8,7 @@ import { readEnvFiles, readJson, readText, slugify, type PackageJson } from './d
 import { getShellEnv, hasCommand, run } from './env';
 import { detectStack } from './runtimes';
 import { exePath, isLinux, isMac, isWin, killTree } from './platform';
+import { isLaravelNative, laravelNativeName, type LaravelNative } from '@shared/laravel';
 import { runAsRootLinux, shq } from './linuxadmin';
 import { docatzAsleep, docatzEngine, docatzEngineEndpoint, docatzEnvFile, docatzEnvPath } from './docatz';
 import { store } from './store';
@@ -885,6 +886,74 @@ function staticDockerfile(a: AppInfo): string {
   return [GENERATED_MARK + ` for ${a.name} (static files). Build context: the project root.`, 'FROM nginx:1-alpine', 'COPY . /usr/share/nginx/html', 'EXPOSE 80', ''].join('\n');
 }
 
+/**
+ * Laravel Rust / Laravel Go: Vite's build (public/build) in a Node stage, the release binary in the language's own
+ * stage, then the binary with public/ in a slim image as a non-root user. Migrations are compiled into the binary;
+ * public/ (and Laravel Rust's resources/views) are read from the working directory. SERVER_HOST / SERVER_PORT put it on 0.0.0.0:8080; APP_KEY,
+ * APP_URL and DATABASE_URL come from the environment. The queue worker and scheduler run the same image (compose).
+ */
+function laravelNativeDockerfile(ctx: Ctx, a: AppInfo, lib: LaravelNative): string {
+  const root = ctx.p.path;
+  const pm = ctx.stack.packageManager ?? 'npm';
+  const assets = Boolean(readJson<PackageJson>(join(root, 'package.json'))?.scripts?.build);
+  const go = lib === 'laravel-go';
+  const goV = ctx.goVersion?.split('.').slice(0, 2).join('.') ?? '1';
+  const rustCaches = '--mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/src/target';
+  const goCaches = '--mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build';
+  return [
+    GENERATED_MARK + ` for ${a.name} (${laravelNativeName(lib)}). Build context: the project root.`,
+    '',
+    ...(assets
+      ? [
+          '# Stage 1: Vite builds the front end into public/build',
+          `FROM ${pm === 'bun' ? 'oven/bun:1' : `node:${Math.max(ctx.nodeMajor, 22)}-alpine`} AS assets`,
+          'WORKDIR /src',
+          ...(pm === 'pnpm' || pm === 'yarn' ? ['RUN corepack enable'] : []),
+          `COPY ${lockfiles(root).join(' ')} ./`,
+          `RUN ${installCmd(pm, root)}`,
+          'COPY . .',
+          `RUN ${pm === 'npm' ? 'npm run' : pm} build`,
+          '',
+        ]
+      : []),
+    `# Stage ${assets ? 2 : 1}: the release binary`,
+    ...(go
+      ? [
+          `FROM golang:${goV}-alpine AS build`,
+          'WORKDIR /src',
+          `COPY go.mod ${existsSync(join(root, 'go.sum')) ? 'go.sum ' : ''}./`,
+          'RUN --mount=type=cache,target=/go/pkg/mod go mod download',
+          'COPY . .',
+          `RUN ${goCaches} \\\n    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app .`,
+        ]
+      : [
+          'FROM rust:1-slim-trixie AS build',
+          'RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*',
+          'WORKDIR /src',
+          'COPY . .',
+          `RUN ${rustCaches} \\\n    cargo build --release --bin ${a.name} && mkdir -p /out && cp target/release/${a.name} /out/app`,
+        ]),
+    '',
+    '# Runtime: the binary and public/, as a non-root user; storage/ for logs and local files.',
+    ...(go
+      ? ['FROM alpine:3.22', 'RUN apk add --no-cache ca-certificates tzdata && addgroup -S app && adduser -S app -G app']
+      : ['FROM debian:trixie-slim', 'RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* && useradd -r -u 10001 app']),
+    'WORKDIR /app',
+    'COPY --from=build /out/app /usr/local/bin/app',
+    `COPY --from=${assets ? 'assets' : 'build'} /src/public ./public`,
+    // Laravel Rust reads the app's views (resources/views/app.html, Inertia's root) from disk; Laravel Go embeds them.
+    ...(!go && existsSync(join(root, 'resources', 'views')) ? ['COPY --from=build /src/resources/views ./resources/views'] : []),
+    ...(existsSync(join(root, 'lang')) ? ['COPY --from=build /src/lang ./lang'] : []),
+    'RUN mkdir -p storage/app storage/logs && chown -R app:app storage',
+    'USER app',
+    'ENV APP_ENV=production SERVER_HOST=0.0.0.0 SERVER_PORT=8080 PORT=8080',
+    'EXPOSE 8080',
+    '# The same image runs `app queue:work` and `app schedule:work` (compose worker / scheduler); `app migrate` once.',
+    'CMD ["app"]',
+    '',
+  ].join('\n');
+}
+
 function goDockerfile(ctx: Ctx, a: AppInfo): string {
   const v = ctx.goVersion?.split('.').slice(0, 2).join('.') ?? '1';
   const dir = a.dir === '.' ? '.' : a.dir;
@@ -932,7 +1001,7 @@ function goDockerfile(ctx: Ctx, a: AppInfo): string {
 }
 
 /**
- * Rust: the release build in rust:1-slim with cargo's registry and target/ as build caches, then the binary alone in
+ * Rust: the release build in rust:1-slim-trixie (the runtime is the same Debian, so glibc matches) with cargo's registry and target/ as build caches, then the binary alone in
  * debian-slim as a non-root user (port 8080 through PORT / ROCKET_PORT and the variables the code reads). trunk
  * frontends (Yew, Sycamore, client-side Leptos) become static files behind nginx; Leptos SSR ships the server binary
  * with its site/ folder. Tauri desktop apps and Anchor programs do not run in a container: their Dockerfile says so.
@@ -972,7 +1041,7 @@ function rustDockerfile(ctx: Ctx, a: AppInfo): string {
   const env = [...portEnv, ...(rocket ? ['ROCKET_ADDRESS=0.0.0.0'] : []), ...(leptos ? ['LEPTOS_SITE_ADDR=0.0.0.0:8080', 'LEPTOS_SITE_ROOT=site'] : []), ...(loco ? ['LOCO_ENV=production'] : [])];
   return [
     head,
-    'FROM rust:1-slim AS build',
+    'FROM rust:1-slim-trixie AS build',
     'RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*',
     ...(leptos ? ['RUN rustup target add wasm32-unknown-unknown && cargo install --locked cargo-leptos'] : []),
     'WORKDIR /src',
@@ -982,7 +1051,7 @@ function rustDockerfile(ctx: Ctx, a: AppInfo): string {
       : `RUN ${caches} \\\n    cargo build --release -p ${a.name} && mkdir -p /out && cp target/release/${bin} /out/app`,
     '',
     '# Runtime: the binary alone, as a non-root user. It must listen on 0.0.0.0 (not 127.0.0.1) to be reachable.',
-    'FROM debian:bookworm-slim',
+    'FROM debian:trixie-slim',
     'RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* && useradd -r -u 10001 app',
     'WORKDIR /app',
     'COPY --from=build /out/ /app/',
@@ -1155,7 +1224,7 @@ function phpDockerfile(ctx: Ctx, a: AppInfo): string {
 
 const DB_IMAGES = { postgres: 'postgres:17-alpine', mysql: 'mysql:8.4', mariadb: 'mariadb:11' } as const;
 
-function dbService(ctx: Ctx, prod = false): { name: string; yaml: string[]; host: string; port: number; volume: string } | null {
+function dbService(ctx: Ctx, prod = false): { name: string; yaml: string[]; host: string; port: number; volume: string; password: string } | null {
   const db = ctx.stack.database;
   if (!db || db.engine === 'sqlite' || db.engine === 'unknown') return null;
   const e = ctx.env;
@@ -1172,6 +1241,7 @@ function dbService(ctx: Ctx, prod = false): { name: string; yaml: string[]; host
     return {
       name: 'db',
       host: 'db',
+      password: localPass,
       port: 5432,
       volume: 'db-data',
       yaml: [
@@ -1195,6 +1265,7 @@ function dbService(ctx: Ctx, prod = false): { name: string; yaml: string[]; host
   return {
     name: 'db',
     host: 'db',
+    password: localPass,
     port: 3306,
     volume: 'db-data',
     yaml: [
@@ -1256,7 +1327,10 @@ function dockerEnvMap(ctx: Ctx, project: string, db: ReturnType<typeof dbService
     for (const [re, to] of swaps) v = v.replace(re, to);
     if (k === 'DATABASE_URL') {
       v = db
-        ? v.replace(new RegExp(`@(${LOOPBACK.slice(1, -1)}|host\\.docker\\.internal)(:\\d+)?/`), `@${db.host}:${db.port}/`)
+        ? v
+            .replace(new RegExp(`@(${LOOPBACK.slice(1, -1)}|host\\.docker\\.internal)(:\\d+)?/`), `@${db.host}:${db.port}/`)
+            // DevCatz's own databases take no password; the db container has one (POSTGRES_PASSWORD …): put it in.
+            .replace(/^(\w+:\/\/)([^:@/]+)@/, (_, scheme: string, user: string) => `${scheme}${user}:${encodeURIComponent(db.password)}@`)
         : v.replace(new RegExp(`@${LOOPBACK}(:\\d+)?/`), '@host.docker.internal$2/');
     }
     if (k === 'REDIS_URL') {
@@ -1296,6 +1370,8 @@ const DOCKERIGNORE = [
   '.env.*',
   '!.env.example',
   'vendor',
+  // cargo's build output (GBs): the image builds its own.
+  'target',
   'storage/logs/*',
   'storage/framework/cache/*',
   'storage/framework/sessions/*',
@@ -1331,7 +1407,7 @@ export interface GenerateInput {
 /** Every file the Docker setup needs, with what is on disk now (for the preview/diff). */
 /** Defaults for the generator's options, from the site's .env and settings. */
 export function defaultOptions(p: ProjectConfig, stack: StackInfo, target: DockerTarget = 'local'): DockerGenOptions {
-  const laravel = stack.apps.some((a) => a.framework === 'laravel');
+  const laravel = stack.apps.some((a) => a.framework === 'laravel' || isLaravelNative(a.library));
   const scheduled = laravel && /Schedule::|->(daily|hourly|everyMinute|cron)\(/.test(readText(join(p.path, 'routes/console.php')) ?? '');
   return {
     target,
@@ -1445,6 +1521,11 @@ function withSqliteFolder(dockerfile: string, file: string, php: boolean): strin
   if (at < 0) at = lines.length;
   lines.splice(at, 0, ...add);
   return lines.join('\n');
+}
+
+/** Laravel Rust / Laravel Go: the worker and scheduler are the app binary with a console command. */
+function nativeExtra(kind: 'worker' | 'scheduler', base: string[]): string[] {
+  return [`  ${kind}:`, ...base, `    command: ["app", "${kind === 'worker' ? 'queue:work' : 'schedule:work'}"]`, '    stop_signal: SIGTERM', '    restart: unless-stopped'];
 }
 
 function laravelExtra(kind: 'worker' | 'scheduler', base: string[]): string[] {
@@ -1565,7 +1646,7 @@ export function generate(
     let content =
       a.library === 'electron'
         ? [GENERATED_MARK + ` for ${a.name} (Electron).`, '# An Electron app is a desktop app: electron-builder / Electron Forge make its installers, not a container.', 'FROM scratch', ''].join('\n')
-        : a.framework === 'static' ? staticDockerfile(a) : a.framework === 'go' ? goDockerfile(actx, a) : a.framework === 'rust' ? rustDockerfile(actx, a) : php ? phpDockerfile(actx, a) : isPythonFramework(a.framework) ? pythonDockerfile(actx, a) : isRubyFramework(a.framework) ? rubyDockerfile(actx, a) : jsDockerfile(actx, a);
+        : isLaravelNative(a.library) ? laravelNativeDockerfile(actx, a, a.library) : a.framework === 'static' ? staticDockerfile(a) : a.framework === 'go' ? goDockerfile(actx, a) : a.framework === 'rust' ? rustDockerfile(actx, a) : php ? phpDockerfile(actx, a) : isPythonFramework(a.framework) ? pythonDockerfile(actx, a) : isRubyFramework(a.framework) ? rubyDockerfile(actx, a) : jsDockerfile(actx, a);
     if (sqlite && !local) content = withSqliteFolder(content, sqlite.file, php);
     if (folders) content = content.replace('Build context: the project root.', `Build context: this folder (${app.dir}/), as docker-compose.yml at the project root builds it.`);
     files.push({ path: dockerfile, content });
@@ -1609,9 +1690,10 @@ export function generate(
           return `        ${r.name}: ${rel.startsWith('..') ? rel : `./${rel}`}`;
         })
       : [];
-    const mounts = [...(laravel ? ['      - app-storage:/var/www/html/storage'] : []), ...(goUploads ? [`      - ${svc}-uploads:/app/uploads`] : []), ...sqliteMount];
+    const native = isLaravelNative(a.library);
+    const mounts = [...(laravel ? ['      - app-storage:/var/www/html/storage'] : native ? ['      - app-storage:/app/storage'] : []), ...(goUploads ? [`      - ${svc}-uploads:/app/uploads`] : []), ...sqliteMount];
     const storage = mounts.length ? ['    volumes:', ...mounts] : [];
-    const named = [...(laravel ? ['app-storage'] : []), ...(goUploads ? [`${svc}-uploads`] : []), ...(sqlite && !local ? ['sqlite-data'] : [])];
+    const named = [...(laravel || native ? ['app-storage'] : []), ...(goUploads ? [`${svc}-uploads`] : []), ...(sqlite && !local ? ['sqlite-data'] : [])];
     const build = [
       '    build:',
       `      context: ${folders ? `./${app.dir}` : own && own.context !== '.' ? `./${own.context}` : '.'}`,
@@ -1658,6 +1740,12 @@ export function generate(
       ...(opts.split ? [] : dependsOn),
       '    restart: unless-stopped',
     ] });
+    if (isLaravelNative(a.library)) {
+      // The app's own console: `app queue:work` / `app schedule:work` in the same image.
+      const extraBase = [...build, ...(overrides.length || sqliteEnv.length ? ['    environment:', ...overrides, ...sqliteEnv] : []), ...(opts.split ? [] : dependsOn)];
+      if (opts.worker) blocks.push({ name: 'worker', volumes: named, lines: nativeExtra('worker', extraBase) });
+      if (opts.scheduler) blocks.push({ name: 'scheduler', volumes: named, lines: nativeExtra('scheduler', extraBase) });
+    }
     if (a.framework === 'laravel') {
       // Migrations run once, in the web container (serversideup's AUTORUN).
       const extraBase = [...build, '    environment:', ...overrides, ...sqliteEnv, '      AUTORUN_ENABLED: "false"', ...(opts.split ? [] : dependsOn)];

@@ -2,6 +2,7 @@
 import { ENGINE_LOGO } from '../engines';
 import { confirmOverwrite } from '../confirms';
 import { words } from '@shared/platform';
+import { isLaravelNative } from '@shared/laravel';
 import { isLinux, isWin } from '../platform';
 import { diff } from '../linediff';
 import AiDocker from './AiDocker.vue';
@@ -202,7 +203,7 @@ watch(
 // ---------------------------------------------------------------- generator
 type Preview = { files: (DockerFile & { pick: boolean; orig: string })[]; composeFile: string; project: string; options: DockerGenOptions; mrcatzDetected: boolean };
 const preview = ref<Preview | null>(null);
-const laravel = computed(() => props.project.stack.apps.some((a) => a.framework === 'laravel'));
+const laravel = computed(() => props.project.stack.apps.some((a) => a.framework === 'laravel' || isLaravelNative(a.library)));
 /** Files changed in the preview (by hand or with AI), written as they are. */
 const edited = computed(() => Object.fromEntries((preview.value?.files ?? []).filter((f) => f.content !== f.orig).map((f) => [f.path, f.content])));
 /** The preview file open in the dialog. */
