@@ -85,6 +85,33 @@ describe('Laravel Rust', () => {
   });
 });
 
+/** Laravel Go (laravel.com/go): the files of its application skeleton (laravel/go) that detection reads. */
+describe('Laravel Go', () => {
+  const GOMOD = 'module app\n\ngo 1.27\n\nignore ./node_modules\n\nrequire go.laravel.com v0.1.1\n\nrequire (\n\tgithub.com/jackc/pgx/v5 v5.12.0 // indirect\n)\n';
+  const MAIN = 'package main\n\nimport (\n\tlaravel "go.laravel.com"\n\t"app/bootstrap"\n)\n\nfunc main() { laravel.Run(bootstrap.Options()) }\n';
+  const AIR = 'go run github.com/air-verse/air@v1.67.4';
+  const PKG = JSON.stringify({ private: true, scripts: { dev: 'concurrently "npm run dev:server" "npm run dev:vite"', 'dev:server': AIR, 'dev:vite': 'vp dev' }, dependencies: { '@inertiajs/react': '^3.8.0', react: '^19.3.0' }, devDependencies: { 'laravel-vite-plugin': '^3.2.0', 'vite-plus': '1.8.0' } });
+  test('a Go site, not Node: air on SERVER_PORT, its Vite as the assets app, Laravel tasks', () => {
+    const { stack } = detect({ 'go.mod': GOMOD, 'main.go': MAIN, 'package.json': PKG, '.air.toml': '', '.env': 'APP_KEY=base64:abc\nSERVER_PORT=8100\n' });
+    expect(stack.runtime).toBe('go');
+    const [web, vite] = stack.apps;
+    expect([web.library, web.kind, web.command, web.port, web.portVars]).toEqual(['laravel-go', 'web', AIR, 8100, ['SERVER_PORT']]);
+    expect([vite.framework, vite.library, vite.kind, vite.command, vite.portFlag]).toEqual(['vite', 'react', 'assets', 'npm run dev:vite', true]);
+    expect(stack.tasks?.filter((t) => t.tool === 'Laravel').map((t) => t.command)).toContain('go run . migrate');
+    expect(stack.warnings).toEqual([]);
+  });
+  test('without the air script: go run . on 8000', () => {
+    const web = detect({ 'go.mod': GOMOD, 'main.go': MAIN, '.env': 'APP_KEY=base64:abc\n' }).stack.apps[0];
+    expect([web.command, web.port]).toEqual(['go run .', 8000]);
+  });
+  test('an empty APP_KEY says so', () => {
+    expect(detect({ 'go.mod': GOMOD, 'main.go': MAIN, '.env': 'APP_KEY=\n' }).stack.warnings[0]).toBe('No APP_KEY in .env yet: Laravel Go will not start without one.');
+  });
+  test('another Go module with a package.json stays a Node project', () => {
+    expect(detect({ 'go.mod': 'module demo\n\nrequire github.com/gin-gonic/gin v1.10.0\n', 'main.go': GO_SERVER, 'package.json': JSON.stringify({ scripts: { dev: 'vite' }, devDependencies: { vite: '^7' } }) }).stack.runtime).toBe('node');
+  });
+});
+
 describe('plain Rust', () => {
   const CARGO = '[package]\nname = "demo"\nversion = "0.1.0"\n';
   test('a listener on the standard library has a port', () => {

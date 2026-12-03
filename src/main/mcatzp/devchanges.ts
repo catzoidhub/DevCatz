@@ -1,3 +1,4 @@
+import { isLaravelNative } from '@shared/laravel';
 import type { HerdApi, DevServiceKind, DockerAction, DockerEngineId, GitSyncAction } from '@shared/types';
 import { findSite, inBackground, type ChangeAction, type Scopes } from './actions';
 import { maskDeep } from './mask';
@@ -449,10 +450,10 @@ export function devChanges(api: HerdApi, scopes: Scopes): ChangeAction[] {
     onSite({
       name: 'env_generate_key',
       title: 'Generate the app key',
-      description: "Generates the site's framework key (the APP_KEY of Laravel or Goravel) and writes it to .env. The key is not returned.",
+      description: "Generates the site's framework key (the APP_KEY of Laravel, Laravel Rust, Laravel Go or Goravel) and writes it to .env. The key is not returned.",
       tab: 'env',
       ask: (p) => {
-        if (!p.stack.apps.some((x) => x.framework === 'laravel' || x.library === 'goravel')) throw new Error('Not a Laravel or Goravel site');
+        if (!p.stack.apps.some((x) => x.framework === 'laravel' || x.library === 'goravel' || isLaravelNative(x.library))) throw new Error('Not a Laravel, Laravel Rust, Laravel Go or Goravel site');
         return { title: 'Generate a new app key?', facts: [{ label: 'Note', value: 'Data encrypted with the old key can no longer be read' }] };
       },
       run: async (p) => {

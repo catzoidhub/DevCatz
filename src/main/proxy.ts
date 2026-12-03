@@ -47,7 +47,7 @@ export interface Route {
   pages?: Record<string, (req: IncomingMessage, res: ServerResponse) => void>;
   /** The site's OpenAPI file at a project-relative path, served by DevCatz (the API tab's Open URL). */
   docFile?(rel: string): string | null;
-  /** Laravel Rust (and any non-PHP site with laravel-vite-plugin): its Vite dev server, served on the site's origin. */
+  /** Laravel Rust / Laravel Go (any non-PHP site with laravel-vite-plugin): its Vite dev server, served on the site's origin. */
   vite?: { port: number; tls?: boolean; origin?: string | null };
   /** PHP sites: served by PHP-FPM over FastCGI, static files straight from the document root. */
   php?: {
@@ -260,7 +260,7 @@ export class Proxy {
       const scheme = route.php.viteTls ? 'https' : 'http';
       return this.proxy.ws(req, socket, head, { target: `${scheme}://localhost:${route.php.vitePort}`, secure: false });
     }
-    // Laravel Rust + Vite: only Vite's HMR socket goes to Vite; the app's own sockets go to the app.
+    // Laravel Rust / Laravel Go + Vite: only Vite's HMR socket goes to Vite; the app's own sockets go to the app.
     if (route?.vite && String(req.headers['sec-websocket-protocol'] ?? '').includes('vite-hmr')) {
       return this.proxy.ws(req, socket, head, { target: `${route.vite.tls ? 'https' : 'http'}://localhost:${route.vite.port}`, secure: false });
     }

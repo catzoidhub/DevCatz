@@ -3,6 +3,7 @@ import { keyLabel, words } from '@shared/platform';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { BuildTarget, DbAction, DockerComposeFile, PackageManager, ProjectState, RustToolId } from '@shared/types';
 import { versionText } from '@shared/types';
+import { isLaravelNative, laravelConsoleHint, type LaravelNative } from '@shared/laravel';
 import { attempt, herd, navRequest, notify, siteTabRequest, state } from '../store';
 import { navVisit } from '../nav';
 import AiExplain from './AiExplain.vue';
@@ -62,6 +63,8 @@ watch(
 watch(tab, (t) => navVisit({ section: 'projects', item: props.project.id, tab: t }), { immediate: true });
 
 const p = computed(() => props.project);
+/** Laravel Rust / Laravel Go: their queue worker and scheduler run through the app's own console. */
+const laravelNative = computed(() => (p.value.stack.apps.find((a) => isLaravelNative(a.library))?.library as LaravelNative | undefined) ?? null);
 const aiExplainOn = aiOn('explain');
 const crashExplain = ref(false);
 const worktreeParent = computed(() => (p.value.worktreeOf ? (state.value?.projects.find((x) => x.id === p.value.worktreeOf) ?? null) : null));
@@ -438,7 +441,7 @@ function appLabel(app: ProjectState['stack']['apps'][number]): string {
 /** The support dates of what the version is of: a Laravel Vite's UI library (vite-react …), else the framework. */
 const supportKey = (app: ProjectState['stack']['apps'][number]) => (app.kind === 'assets' && app.library ? `vite-${app.library}` : app.framework);
 
-/** "No APP_KEY in .env yet" (Goravel, Laravel Rust): the key, right from the warning. */
+/** "No APP_KEY in .env yet" (Goravel, Laravel Rust, Laravel Go): the key, right from the warning. */
 const generatingKey = ref(false);
 async function generateKey() {
   generatingKey.value = true;
@@ -624,6 +627,10 @@ async function generateKey() {
     <div v-if="p.stack.runtime === 'php' && !p.stack.depsMissing && p.stack.jsDepsMissing" role="alert" class="alert text-sm">
       <div class="flex-1"><code>node_modules</code> is missing, so Vite (HMR) cannot start; pages use the built assets in public/build.</div>
       <button class="btn btn-xs" :disabled="!!p.dbTask" @click="installDeps">{{ p.stack.packageManager }} install</button>
+    </div>
+    <div v-else-if="laravelNative && p.stack.jsDepsMissing" role="alert" class="alert text-sm">
+      <div class="flex-1"><code>node_modules</code> is missing, so Vite does not start with the site; pages use the built assets in public/build.</div>
+      <button class="btn btn-xs" :disabled="!!p.dbTask" @click="installDeps"><span v-if="p.dbTask" class="loading loading-spinner loading-xs" />{{ p.dbTask ? `${p.dbTask}…` : 'npm install' }}</button>
     </div>
     <div v-for="w in p.stack.warnings" :key="w" role="alert" class="alert alert-warning text-sm">
       <CatMood mood="warning" class="size-7 shrink-0 -my-0.5" /><span class="flex-1">{{ w }}</span>
@@ -1087,7 +1094,7 @@ async function generateKey() {
       <FreeSpaceCard :site-id="p.id" :running="p.status === 'running' || p.status === 'starting'" />
 
       <!-- Background processes -->
-      <div v-if="(usesPhp(p.stack) && p.stack.apps.some((a) => a.framework === 'laravel')) || p.stack.apps.some((a) => a.library === 'laravel-rust') || (usesPython(p.stack) && p.stack.python?.celery) || (p.stack.runtime === 'ruby' && p.stack.ruby?.jobs)" class="card">
+      <div v-if="(usesPhp(p.stack) && p.stack.apps.some((a) => a.framework === 'laravel')) || laravelNative || (usesPython(p.stack) && p.stack.python?.celery) || (p.stack.runtime === 'ruby' && p.stack.ruby?.jobs)" class="card">
         <div class="card-body gap-4">
           <h2>Runs with Start</h2>
           <template v-if="usesPhp(p.stack) && p.stack.apps.some((a) => a.framework === 'laravel')">
@@ -1100,14 +1107,14 @@ async function generateKey() {
               <span class="text-sm">Scheduler <span class="mt-0.5 block font-mono text-xs opacity-60">php artisan schedule:work</span></span>
             </label>
           </template>
-          <template v-else-if="p.stack.apps.some((a) => a.library === 'laravel-rust')">
+          <template v-else-if="laravelNative">
             <label class="flex cursor-pointer items-start gap-3">
               <input v-model="form.queueWorker" type="checkbox" class="toggle toggle-sm toggle-primary mt-0.5" />
-              <span class="text-sm">Queue worker <span class="mt-0.5 block font-mono text-xs opacity-60">cargo run -- queue:work</span></span>
+              <span class="text-sm">Queue worker <span class="mt-0.5 block font-mono text-xs opacity-60">{{ laravelConsoleHint(laravelNative, 'queue:work') }}</span></span>
             </label>
             <label class="flex cursor-pointer items-start gap-3">
               <input v-model="form.scheduler" type="checkbox" class="toggle toggle-sm toggle-primary mt-0.5" />
-              <span class="text-sm">Scheduler <span class="mt-0.5 block font-mono text-xs opacity-60">cargo run -- schedule:work</span></span>
+              <span class="text-sm">Scheduler <span class="mt-0.5 block font-mono text-xs opacity-60">{{ laravelConsoleHint(laravelNative, 'schedule:work') }}</span></span>
             </label>
           </template>
           <template v-else-if="p.stack.ruby?.jobs">

@@ -1,5 +1,5 @@
 import type { StackInfo } from '@shared/types';
-import { goDriver } from './go';
+import { goDriver, laravelGoDriver } from './go';
 import { phpDriver } from './php';
 import { nodeDriver } from './node';
 import { pythonDriver } from './python';
@@ -18,7 +18,8 @@ import { detectFolders, projectFolders, siblingApps } from './folders';
  * Tailwind or tests; a Go module with a package.json (frontend tooling) is treated as a Node project.
  */
 // Ruby before Node too: a Rails app keeps a package.json for jsbundling / Tailwind.
-export const DRIVERS: RuntimeDriver[] = [phpDriver, pythonDriver, rubyDriver, rustDriver, nodeDriver, goDriver, staticDriver];
+// Laravel Go before Node: its package.json is only for Vite.
+export const DRIVERS: RuntimeDriver[] = [phpDriver, pythonDriver, rubyDriver, rustDriver, laravelGoDriver, nodeDriver, goDriver, staticDriver];
 
 export function isProjectDir(dir: string): boolean {
   return DRIVERS.some((d) => d.matches(dir));

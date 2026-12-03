@@ -48,6 +48,7 @@ const FRAMEWORK_PKG: Partial<Record<AppInfo['framework'], Want>> = {
 const LIBRARY_PKG: Record<string, Want> = {
   // Go: module paths (the major-version suffix is matched as a prefix)
   goravel: { eco: 'go', names: ['github.com/goravel/framework'] },
+  'laravel-go': { eco: 'go', names: ['go.laravel.com'] },
   gin: { eco: 'go', names: ['github.com/gin-gonic/gin'] },
   echo: { eco: 'go', names: ['github.com/labstack/echo'] },
   fiber: { eco: 'go', names: ['github.com/gofiber/fiber'] },
@@ -139,15 +140,14 @@ const EXTRAS: Partial<Record<AppInfo['framework'], { label: string; want: Want }
   'tanstack-start': [{ label: 'React', want: { eco: 'npm', names: ['react'] } }],
 };
 
-/** The same for a library on a language's runtime: Laravel Rust shows its Inertia and UI library like Laravel PHP. */
-const LIBRARY_EXTRAS: Record<string, { label: string; want: Want }[]> = {
-  'laravel-rust': [
-    { label: 'Inertia', want: { eco: 'npm', names: ['@inertiajs/react', '@inertiajs/vue3', '@inertiajs/svelte'] } },
-    { label: 'React', want: { eco: 'npm', names: ['react'] } },
-    { label: 'Vue', want: { eco: 'npm', names: ['vue'] } },
-    { label: 'Svelte', want: { eco: 'npm', names: ['svelte'] } },
-  ],
-};
+/** The same for a library on a language's runtime: Laravel Rust / Laravel Go show their Inertia and UI library like Laravel PHP. */
+const LARAVEL_UI: { label: string; want: Want }[] = [
+  { label: 'Inertia', want: { eco: 'npm', names: ['@inertiajs/react', '@inertiajs/vue3', '@inertiajs/svelte'] } },
+  { label: 'React', want: { eco: 'npm', names: ['react'] } },
+  { label: 'Vue', want: { eco: 'npm', names: ['vue'] } },
+  { label: 'Svelte', want: { eco: 'npm', names: ['svelte'] } },
+];
+const LIBRARY_EXTRAS: Record<string, { label: string; want: Want }[]> = { 'laravel-rust': LARAVEL_UI, 'laravel-go': LARAVEL_UI };
 
 // ---------------------------------------------------------------- files, cached by mtime
 
@@ -422,9 +422,9 @@ export function frameworkVersion(root: string, app: AppInfo): FrameworkVersion |
   const dirs = [...(want?.eco === 'cargo' && existsSync(join(appDir, 'src-tauri')) ? [join(appDir, 'src-tauri')] : []), ...upTo(appDir, root)];
   const own = (want ? find(want, dirs, appDir, root) : null) ?? (['wordpress', 'drupal', 'joomla', 'codeigniter'].includes(app.framework) ? phpBundled(appDir, app.docroot, app.framework) : null);
   if (!own) return null;
-  // A Laravel site (PHP or Rust) names its UI library only when package.json lists it: a lockfile alone also holds
+  // A Laravel site (PHP, Rust or Go) names its UI library only when package.json lists it: a lockfile alone also holds
   // what other packages pull in (React under a Livewire app, found 2026-12-03).
-  const laravelUi = app.framework === 'laravel' || app.library === 'laravel-rust';
+  const laravelUi = app.framework === 'laravel' || app.library === 'laravel-rust' || app.library === 'laravel-go';
   const direct = laravelUi ? packageDeps(appDir, root) : null;
   const extras = (app.library ? (LIBRARY_EXTRAS[app.library] ?? []) : (EXTRAS[app.framework] ?? []))
     .filter((x) => !direct || x.want.eco !== 'npm' || x.want.names.some((n) => direct.has(n)))

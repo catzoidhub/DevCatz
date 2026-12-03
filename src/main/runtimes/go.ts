@@ -1,9 +1,10 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import type { AppInfo, StackInfo, StackTask } from '@shared/types';
-import { DEFAULT_PORTS, detectDatabase, firstExisting, readEnvFiles, readText } from '../detect';
+import { DEFAULT_PORTS, detectDatabase, firstExisting, readEnvFiles, readJson, readText } from '../detect';
 import { detectRedis } from '../redis';
 import type { RuntimeDriver } from './types';
+import { laravelViteAssets } from './frontend';
 
 /** Port variables of backing services, never the app's own listen port. */
 const SERVICE_PORT = /REDIS|DB_|DATABASE|PG|POSTGRES|MYSQL|MARIA|SMTP|MAIL|S3|MINIO|RABBIT|AMQP|KAFKA|MONGO|ELASTIC|MEILI|PROXY/i;
@@ -38,6 +39,14 @@ export function detectGoApp(dir: string, root: string, domain: string): AppInfo 
   if (library === 'goravel') {
     vars.splice(0, vars.length, 'APP_PORT');
     port = Number(env.APP_PORT) || Number((readText(join(dir, 'config', 'http.go')) ?? '').match(/Env\(\s*"APP_PORT"\s*,\s*"(\d+)"/)?.[1]) || 3000;
+  }
+  // Laravel Go (laravel.com/go): SERVER_HOST / SERVER_PORT, 127.0.0.1:8000 unless they say otherwise. Its skeleton
+  // runs the server through air (package.json dev:server, `go run github.com/air-verse/air@…`): rebuilt on save.
+  if (library === 'laravel-go') {
+    const air = readJson<{ scripts?: Record<string, string> }>(join(dir, 'package.json'))?.scripts?.['dev:server'];
+    const command = air && /^go run github\.com\/(air-verse|cosmtrek)\/air@\S+$/.test(air.trim()) ? air.trim() : 'go run .';
+    port = Number(env.SERVER_PORT) || 8000;
+    return { dir: relative(root, dir) || '.', name, framework: 'go', library, kind: 'web', devScript: command, port, configuredPort: port, portVars: ['SERVER_PORT'], managedPort: false, prisma: false, domain, command };
   }
   const airTool = /^\s*tool\s+github\.com\/(air-verse|cosmtrek)\/air\b/m.test(goMod) || /^tool\s*\([^)]*github\.com\/(air-verse|cosmtrek)\/air/ms.test(goMod);
   // Forward slashes on every system: on Windows relative() gives cmd\server\main.go, which missed the main.go rule and
@@ -112,31 +121,64 @@ const goravelTasks = (): StackTask[] =>
     { id: 'make-controller', label: 'make:controller…', command: 'make:controller {name}', needsName: true, namePlaceholder: 'PostController' },
   ].map((t) => ({ ...t, id: `goravel-${t.id}`, tool: 'Goravel', command: `go run . artisan ${t.command}`, cwd: '.' }));
 
+/** Laravel Go's console, run through the module itself (the `laravel` CLI may not be installed). */
+const laravelGoTasks = (): StackTask[] =>
+  [
+    { id: 'migrate', label: 'migrate', command: 'migrate' },
+    { id: 'migrate-fresh', label: 'migrate:fresh', command: 'migrate:fresh', danger: true },
+    { id: 'seed', label: 'db:seed', command: 'db:seed' },
+    { id: 'key-generate', label: 'key:generate', command: 'key:generate' },
+    { id: 'route-list', label: 'route:list', command: 'route:list' },
+    { id: 'schedule-list', label: 'schedule:list', command: 'schedule:list' },
+    { id: 'make-migration', label: 'make:migration…', command: 'make:migration {name}', needsName: true, namePlaceholder: 'create_posts_table' },
+  ].map((t) => ({ ...t, id: `laravel-go-${t.id}`, tool: 'Laravel', command: `go run . ${t.command}`, cwd: '.' }));
+
 function detectGoStack(root: string, domain: string): StackInfo {
   const app = detectGoApp(root, root, domain);
   const goravel = app.library === 'goravel';
-  const noEnv = goravel && !existsSync(join(root, '.env'));
-  const noKey = goravel && !noEnv && !/^[ \t]*APP_KEY[ \t]*=[ \t]*\S/m.test(readText(join(root, '.env')) ?? '');
+  const laravelGo = app.library === 'laravel-go';
+  const keyed = goravel || laravelGo;
+  const noEnv = keyed && !existsSync(join(root, '.env'));
+  const noKey = keyed && !noEnv && !/^[ \t]*APP_KEY[ \t]*=[ \t]*\S/m.test(readText(join(root, '.env')) ?? '');
+  const assets = laravelGo ? laravelViteAssets(root) : null;
   return {
     packageManager: null,
     detectedPackageManager: null,
     monorepo: false,
     devCommand: app.command,
-    apps: [app],
+    apps: assets ? [app, assets] : [app],
     database: detectDatabase(root),
     redis: detectRedis(root, []),
     prismaDir: null,
     node: null,
     runtime: 'go',
     depsMissing: false,
-    warnings: noEnv ? ['No .env yet: create it on the Env tab, from .env.example with an APP_KEY.'] : noKey ? ['No APP_KEY in .env yet: Goravel will not start without one.'] : [],
+    ...(assets ? { jsDepsMissing: !existsSync(join(root, 'node_modules')) } : {}),
+    warnings: noEnv
+      ? ['No .env yet: create it on the Env tab, from .env.example with an APP_KEY.']
+      : noKey
+        ? [`No APP_KEY in .env yet: ${laravelGo ? 'Laravel Go' : 'Goravel'} will not start without one.`]
+        : [],
     libs: [],
-    ...(goravel ? { tasks: goravelTasks() } : {}),
+    ...(goravel ? { tasks: goravelTasks() } : laravelGo ? { tasks: laravelGoTasks() } : {}),
   };
 }
 
 /** A main.go with no go.mod that serves something; a script that only prints is not a site. */
 const loneServer = (dir: string) => /\bnet\/http\b|\bnet\.Listen\(/.test(readText(join(dir, 'main.go')) ?? '');
+
+/** A Go module that requires Laravel Go (go.laravel.com). */
+const laravelGoModule = (dir: string) => /^\s*(?:require\s+)?go\.laravel\.com\s+v/m.test((readText(join(dir, 'go.mod')) ?? '').replace(/^module\s+\S+/m, ''));
+
+/**
+ * Laravel Go before Node: its skeleton keeps a package.json for Vite (and runs `npm run dev`), but the site is the Go
+ * server. Other Go modules with a package.json stay Node projects.
+ */
+export const laravelGoDriver: RuntimeDriver = {
+  id: 'go',
+  matches: laravelGoModule,
+  detect: detectGoStack,
+};
 
 export const goDriver: RuntimeDriver = {
   id: 'go',
@@ -151,6 +193,7 @@ export const goDriver: RuntimeDriver = {
 const GO_WEB: [RegExp, string][] = [
   // First: Goravel requires Gin (and others) itself.
   [/github\.com\/goravel\/framework\b/, 'goravel'],
+  [/(?:^|\s)go\.laravel\.com\s+v/m, 'laravel-go'],
   [/github\.com\/gin-gonic\/gin\b/, 'gin'],
   [/github\.com\/labstack\/echo\b/, 'echo'],
   [/github\.com\/gofiber\/fiber\b/, 'fiber'],

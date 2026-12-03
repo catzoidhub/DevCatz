@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isLaravelNative, laravelConsoleHint, type LaravelNative } from '@shared/laravel';
 import { keyLabel, words } from '@shared/platform';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { EnvFileInfo, ProjectState } from '@shared/types';
@@ -108,9 +109,9 @@ async function create() {
 
 // Laravel, Goravel and Laravel Rust: a new APP_KEY with `key:generate` (the site's PHP, Go or Rust), then the file is read again.
 const goravel = computed(() => props.project.stack.apps.some((a) => a.library === 'goravel'));
-const laravelRust = computed(() => props.project.stack.apps.some((a) => a.library === 'laravel-rust'));
-const hasAppKey = computed(() => goravel.value || laravelRust.value || props.project.stack.apps.some((a) => a.framework === 'laravel'));
-const keyCommand = computed(() => (goravel.value ? 'go run . artisan key:generate' : laravelRust.value ? 'cargo run -- key:generate' : 'php artisan key:generate'));
+const native = computed(() => props.project.stack.apps.find((a) => isLaravelNative(a.library))?.library as LaravelNative | undefined);
+const hasAppKey = computed(() => goravel.value || !!native.value || props.project.stack.apps.some((a) => a.framework === 'laravel'));
+const keyCommand = computed(() => (goravel.value ? 'go run . artisan key:generate' : native.value ? laravelConsoleHint(native.value, 'key:generate') : 'php artisan key:generate'));
 const noKey = computed(() => !/^[ \t]*APP_KEY[ \t]*=[ \t]*\S/m.test(saved.value));
 const generating = ref(false);
 async function generateKey() {

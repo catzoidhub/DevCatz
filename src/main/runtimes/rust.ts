@@ -4,7 +4,7 @@ import type { AppInfo, StackInfo, StackTask } from '@shared/types';
 import { detectDatabase, readEnvFiles, readJson, readText, slugify } from '../detect';
 import { detectRedis } from '../redis';
 import type { RuntimeDriver } from './types';
-import { frontendLibrary } from './frontend';
+import { laravelViteAssets } from './frontend';
 
 /**
  * Rust crates (Cargo.toml) as apps. The web framework goes in `library` (like Go's): servers (Actix Web, Axum,
@@ -240,30 +240,6 @@ const laravelRustTasks = (): StackTask[] =>
     { id: 'make-migration', label: 'make:migration…', command: 'make:migration {name}', needsName: true, namePlaceholder: 'create_posts_table' },
   ].map((t) => ({ ...t, id: `laravel-rust-${t.id}`, tool: 'Laravel', command: `cargo run --quiet -- ${t.command}`, cwd: '.' }));
 
-/** Laravel Rust's front end: laravel-vite-plugin's dev server, served on the site's own origin like a PHP Laravel's. */
-function laravelRustAssets(root: string): (AppInfo & { command: string | null }) | null {
-  const pkg = readJson<{ scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> }>(join(root, 'package.json'));
-  const deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
-  if (!pkg || !(deps.vite || deps['vite-plus'] || deps['laravel-vite-plugin'])) return null;
-  const script = pkg.scripts?.['dev:vite'] ? 'dev:vite' : null;
-  return {
-    dir: '.',
-    name: 'vite',
-    framework: 'vite',
-    library: frontendLibrary(deps),
-    kind: 'assets',
-    devScript: script ? pkg.scripts![script] : null,
-    command: script ? `npm run ${script}` : 'npx vite',
-    port: 5173,
-    configuredPort: 5173,
-    portVars: [],
-    portFlag: true,
-    managedPort: false,
-    prisma: false,
-    domain: '',
-  };
-}
-
 function detectRustStack(root: string, domain: string): StackInfo {
   const manifest = readCargo(root);
   let apps: (AppInfo & { command: string | null })[] = [];
@@ -283,7 +259,7 @@ function detectRustStack(root: string, domain: string): StackInfo {
     app.domain = i === 0 ? domain : `${slugify(basename(app.dir === '.' ? root : app.dir))}.${domain}`;
   });
   const laravelRust = apps.some((a) => a.library === 'laravel-rust' && a.dir === '.');
-  const assets = laravelRust ? laravelRustAssets(root) : null;
+  const assets = laravelRust ? laravelViteAssets(root) : null;
   const warnings: string[] = [];
   if (laravelRust && !existsSync(join(root, '.env'))) warnings.push('No .env yet: create it on the Env tab, from .env.example with an APP_KEY.');
   else if (laravelRust && !/^[ \t]*APP_KEY[ \t]*=[ \t]*\S/m.test(readText(join(root, '.env')) ?? '')) warnings.push('No APP_KEY in .env yet: Laravel Rust will not start without one.');

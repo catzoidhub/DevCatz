@@ -3,6 +3,7 @@ import { words } from '@shared/platform';
 import { computed, onMounted, ref, watch } from 'vue';
 import type { DbServiceState } from '@shared/types';
 import { connectionEnv, hasDatabases, type DbEnvFormat } from '@shared/dbconn';
+import { isLaravelNative, type LaravelNative } from '@shared/laravel';
 import { attempt, herd, notify, state } from '../store';
 import { isActive } from '../db';
 
@@ -17,15 +18,17 @@ const sites = computed(() => state.value?.projects ?? []);
 const targetSite = ref(props.siteId ?? '');
 const site = computed(() => sites.value.find((p) => p.id === targetSite.value) ?? null);
 // Ruby (Rails, Sinatra …): DATABASE_URL, which Rails prefers over config/database.yml; DevCatz passes .env to it.
-const laravelRust = computed(() => !!site.value?.stack.apps.some((a) => a.library === 'laravel-rust'));
+// Laravel Rust / Laravel Go: DATABASE_URL with their own schemes (and Laravel Rust's DB_CONNECTION).
+const native = computed<LaravelNative | null>(() => (site.value?.stack.apps.find((a) => isLaravelNative(a.library))?.library as LaravelNative | undefined) ?? null);
+const isNativeFormat = (f: DbEnvFormat) => f === 'laravel-rust' || f === 'laravel-go';
 const format = ref<DbEnvFormat>(
-  laravelRust.value ? 'laravel-rust' : site.value?.stack.runtime === 'php' ? 'laravel' : site.value?.stack.runtime === 'go' ? 'go' : site.value?.stack.runtime === 'ruby' ? 'url' : 'laravel',
+  native.value ?? site.value?.stack.runtime === 'php' ? 'laravel' : site.value?.stack.runtime === 'go' ? 'go' : site.value?.stack.runtime === 'ruby' ? 'url' : 'laravel',
 );
 // Another site picked in the Database page's form: its own format.
-watch(laravelRust, (on) => (format.value = on ? 'laravel-rust' : format.value === 'laravel-rust' ? 'laravel' : format.value));
+watch(native, (lib) => (format.value = lib ?? (isNativeFormat(format.value) ? 'laravel' : format.value)));
 
 /**
- * The style the site's .env already uses wins: DB_HOST … (Laravel), DATABASE_URL (URL / Laravel Rust), or both —
+ * The style the site's .env already uses wins: DB_HOST … (Laravel), DATABASE_URL (URL / Laravel Rust / Laravel Go), or both —
  * then both are written, so neither goes stale. The same for Redis (REDIS_HOST / REDIS_URL).
  */
 async function formatFromEnv() {
@@ -36,7 +39,7 @@ async function formatFromEnv() {
   const keys = redis ? has('REDIS_HOST') : has('DB_HOST');
   const url = redis ? has('REDIS_URL') : has('DATABASE_URL');
   if (keys && url) format.value = 'both';
-  else if (url) format.value = laravelRust.value ? 'laravel-rust' : 'url';
+  else if (url) format.value = native.value ?? 'url';
   else if (keys) format.value = 'laravel';
 }
 onMounted(formatFromEnv);
@@ -99,8 +102,8 @@ const conn = computed(() => ({
 }));
 const entries = computed(() => {
   if (format.value !== 'both') return connectionEnv(conn.value, format.value);
-  // The separate keys and the URL; a Laravel Rust site keeps its own connection name and URL scheme.
-  return { ...connectionEnv(conn.value, 'laravel'), ...connectionEnv(conn.value, laravelRust.value ? 'laravel-rust' : 'url') };
+  // The separate keys and the URL; a Laravel Rust / Laravel Go site keeps its own connection name and URL scheme.
+  return { ...connectionEnv(conn.value, 'laravel'), ...connectionEnv(conn.value, native.value ?? 'url') };
 });
 const text = computed(() =>
   Object.entries(entries.value)
@@ -202,7 +205,8 @@ const mask = (k: string, v: string) => (/PASSWORD/i.test(k) && v && v !== 'null'
     <div class="flex flex-wrap items-center gap-2">
       <div class="seg">
         <a class="seg-item" :class="{ 'is-active': format === 'laravel' }" @click="format = 'laravel'">Laravel</a>
-        <a v-if="laravelRust || format === 'laravel-rust'" class="seg-item" :class="{ 'is-active': format === 'laravel-rust' }" title="DB_CONNECTION + DATABASE_URL (Laravel Rust)" @click="format = 'laravel-rust'">Laravel Rust</a>
+        <a v-if="native === 'laravel-rust' || format === 'laravel-rust'" class="seg-item" :class="{ 'is-active': format === 'laravel-rust' }" title="DB_CONNECTION + DATABASE_URL (Laravel Rust)" @click="format = 'laravel-rust'">Laravel Rust</a>
+        <a v-if="native === 'laravel-go' || format === 'laravel-go'" class="seg-item" :class="{ 'is-active': format === 'laravel-go' }" title="DATABASE_URL (Laravel Go)" @click="format = 'laravel-go'">Laravel Go</a>
         <a class="seg-item" :class="{ 'is-active': format === 'url' }" title="DATABASE_URL / REDIS_URL … (Rails, Prisma, Node, Nuxt)" @click="format = 'url'">URL</a>
         <a class="seg-item" :class="{ 'is-active': format === 'go' }" title="DSN for GORM / database/sql" @click="format = 'go'">Go</a>
         <a class="seg-item" :class="{ 'is-active': format === 'both' }" title="DB_HOST, DB_PORT … and DATABASE_URL together (REDIS_HOST … and REDIS_URL for Redis)" @click="format = 'both'">Both</a>

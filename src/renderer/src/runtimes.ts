@@ -221,6 +221,7 @@ const TAGS: Record<string, [string, string]> = {
  */
 const LIBRARIES: Record<string, [string, string]> = {
   goravel: ['Goravel', 'goravel'],
+  'laravel-go': ['Laravel Go', 'laravel-go'],
   gin: ['Gin', 'gin'],
   echo: ['Echo', 'echo'],
   fiber: ['Fiber', 'fiber'],

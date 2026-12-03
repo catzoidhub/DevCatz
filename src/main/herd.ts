@@ -39,6 +39,7 @@ import { cancellable } from './cancel';
 import * as phps from './php';
 import { WebTools } from './webtools';
 import { Remotes } from './remotes';
+import { isLaravelNative, laravelConsole, laravelConsoleHint, laravelNativeName, type LaravelNative } from '@shared/laravel';
 import type { DbOpenTool } from '@shared/types';
 import { phpInFolder, phpVersion } from './phpsystem';
 import * as phpext from './phpext';
@@ -1475,8 +1476,8 @@ export class Herd extends EventEmitter {
       this.processes.log(id, 'sys', `Using Bun ${bun.version} (${bun.reason})`);
     }
     const base = this.runtimeEnv(p);
-    const laravelRust = !p.devCommand ? stack.apps.find((a) => a.library === 'laravel-rust' && a.dir === '.') : undefined;
-    if (laravelRust) return this.launchLaravelRust(p, stack, laravelRust, base);
+    const laravelNative = !p.devCommand ? stack.apps.find((a) => isLaravelNative(a.library) && a.dir === '.') : undefined;
+    if (laravelNative) return this.launchLaravelNative(p, stack, laravelNative, base);
     // A static site runs on DevCatz's own Electron, as Node.
     const servesStatic = !p.devCommand && stack.apps.length === 1 && stack.apps[0].framework === 'static';
     if (servesStatic) base.ELECTRON_RUN_AS_NODE = '1';
@@ -2255,6 +2256,8 @@ export class Herd extends EventEmitter {
     const p = this.find(id);
     if (p && this.stacks.get(id)?.layout === 'folders') return this.installFolderDeps(p, this.stacks.get(id)!);
     const pm = this.stacks.get(id)?.packageManager;
+    // Laravel Rust / Laravel Go: the server builds itself on Start; what is left to install is Vite's node_modules.
+    if (p && this.stacks.get(id)?.jsDepsMissing && this.stacks.get(id)?.apps.some((a) => isLaravelNative(a.library))) return this.installViteDeps(p);
     if (p && this.stacks.get(id)?.runtime === 'php') return this.installPhpDeps(p);
     if (p && this.stacks.get(id)?.runtime === 'python') return this.installPythonDeps(p, this.stacks.get(id)!);
     if (p && this.stacks.get(id)?.runtime === 'ruby') return this.installRubyDeps(p);
@@ -2729,7 +2732,7 @@ export class Herd extends EventEmitter {
       const own = perApp ? app.portVars : app.portVars.filter((v) => readers.get(v) === 1);
       // Vite behind a Laravel site takes its port as a CLI flag, so it can always be managed.
       if (!own.length && !app.portFlag) continue;
-      // Two managed apps in one folder (Laravel Rust's server and its Vite): the second keeps a key of its own.
+      // Two managed apps in one folder (Laravel Rust's / Laravel Go's server and its Vite): the second keeps a key of its own.
       let key = `${p.id}:${app.dir}`;
       if (keyed.has(key)) key = `${key}#${app.name}`;
       keyed.add(key);
@@ -3932,19 +3935,21 @@ export class Herd extends EventEmitter {
   }
 
   /**
-   * Laravel Rust (laravel.com/rust): what its own `laravel dev` runs, one process each so DevCatz can manage them —
-   * the server (`cargo run`) on the site's managed port (SERVER_HOST / SERVER_PORT) with APP_URL on the site's
+   * Laravel Rust (laravel.com/rust) and Laravel Go (laravel.com/go): what their own `laravel dev` runs, one process each so DevCatz can manage them —
+   * the server (`cargo run`; Laravel Go's air from package.json dev:server, else `go run .`) on the site's managed port (SERVER_HOST / SERVER_PORT) with APP_URL on the site's
    * domain (Laravel answers only the host in APP_URL), laravel-vite-plugin's Vite on its own managed port, served on
    * the site's origin through the proxy (public/hot rewritten as for a PHP Laravel), and the queue worker / scheduler
    * when the site's switches ask for them. Environment variables win over .env, which stays as it is.
    */
-  private async launchLaravelRust(p: ProjectConfig, stack: StackInfo, web: StackInfo['apps'][number], base: Record<string, string>): Promise<void> {
+  private async launchLaravelNative(p: ProjectConfig, stack: StackInfo, web: StackInfo['apps'][number], base: Record<string, string>): Promise<void> {
     const id = p.id;
+    const lib = web.library as LaravelNative;
     const env = { ...base, SERVER_HOST: '127.0.0.1', SERVER_PORT: String(web.port ?? 8000), APP_URL: this.urlFor(p) };
-    const specs: { label: string; cwd: string; command: string; env: Record<string, string> }[] = [{ label: 'server', cwd: p.path, command: 'cargo run', env }];
+    const server = web.command ?? (lib === 'laravel-go' ? 'go run .' : 'cargo run');
+    const specs: { label: string; cwd: string; command: string; env: Record<string, string> }[] = [{ label: 'server', cwd: p.path, command: server, env }];
     const vite = stack.apps.find((a) => a.kind === 'assets' && a.framework === 'vite');
     if (vite && stack.jsDepsMissing) {
-      this.processes.log(id, 'sys', 'node_modules is missing, so Vite is not started: use "Install dependencies" (npm install) for the front end.');
+      this.processes.log(id, 'sys', 'node_modules is missing, so Vite is not started: use "npm install" on the Overview for the front end.');
     } else if (vite) {
       const node = this.nodeChoice(p);
       if (!node.version) {
@@ -3956,20 +3961,20 @@ export class Herd extends EventEmitter {
       specs.push({ label: 'vite', cwd: p.path, command: `${command}${command.startsWith('npm run') ? ' --' : ''} --port ${vite.port} --strictPort --host 127.0.0.1`, env: base });
       this.watchHotFile(p);
     }
-    if (p.queueWorker) specs.push({ label: 'queue', cwd: p.path, command: 'cargo run --quiet -- queue:work', env });
-    if (p.scheduler) specs.push({ label: 'schedule', cwd: p.path, command: 'cargo run --quiet -- schedule:work', env });
-    this.processes.log(id, 'sys', `Laravel Rust on ${env.SERVER_HOST}:${env.SERVER_PORT}, APP_URL ${env.APP_URL}. The first start compiles the app.`);
+    if (p.queueWorker) specs.push({ label: 'queue', cwd: p.path, command: laravelConsole(lib, 'queue:work'), env });
+    if (p.scheduler) specs.push({ label: 'schedule', cwd: p.path, command: laravelConsole(lib, 'schedule:work'), env });
+    this.processes.log(id, 'sys', `${laravelNativeName(lib)} on ${env.SERVER_HOST}:${env.SERVER_PORT}, APP_URL ${env.APP_URL}. The first start compiles the app.`);
     this.processes.startMany(id, specs);
     this.launched(id, ['.']);
     this.updateRoutes();
   }
 
-  /** Where laravel-vite-plugin writes its hot file: a PHP site's document root, or Laravel Rust's public/. */
+  /** Where laravel-vite-plugin writes its hot file: a PHP site's document root, or Laravel Rust's / Laravel Go's public/. */
   private hotDir(p: ProjectConfig): string | null {
     const apps = this.stacks.get(p.id)?.apps ?? [];
     const php = apps.find((a) => a.docroot !== undefined);
     if (php) return join(p.path, php.docroot ?? 'public');
-    return apps.some((a) => a.library === 'laravel-rust' && a.dir === '.') ? join(p.path, 'public') : null;
+    return apps.some((a) => isLaravelNative(a.library) && a.dir === '.') ? join(p.path, 'public') : null;
   }
 
   /**
@@ -4025,6 +4030,23 @@ export class Herd extends EventEmitter {
     }
     this.viteTls.delete(id);
     this.viteOrigin.delete(id);
+  }
+
+  /** The front end's packages of a Laravel Rust / Laravel Go site (`npm install`, or the lockfile's own manager). */
+  private async installViteDeps(p: ProjectConfig): Promise<void> {
+    const id = p.id;
+    if (this.dbTasks.has(id)) throw new Error(`Busy: ${this.dbTasks.get(id)}`);
+    if (!this.nodeChoice(p).version) throw new Error(NO_NODE);
+    const pm = existsSync(join(p.path, 'pnpm-lock.yaml')) ? 'pnpm' : existsSync(join(p.path, 'yarn.lock')) ? 'yarn' : 'npm';
+    this.dbTasks.set(id, `${pm} install`);
+    this.changed();
+    try {
+      const code = await stream(p.path, `${pm} install`, (t) => this.processes.log(id, 'sys', t), this.runtimeEnv(p));
+      if (code !== 0) throw new Error(`${pm} install failed (exit ${code}); see the log`);
+    } finally {
+      this.dbTasks.delete(id);
+      this.rescan();
+    }
   }
 
   /** composer install (vendor/) and, if there is a package.json, the JS install. */
@@ -4453,28 +4475,30 @@ export class Herd extends EventEmitter {
     this.processes.log(id, 'sys', `Created ${path}${info?.example ? ` from ${info.example}` : ''}`);
     const laravel = this.stacks.get(id)?.apps.some((a) => a.framework === 'laravel');
     if (laravel && path === '.env' && existsSync(join(p.path, 'vendor/autoload.php'))) await this.envKeyGenerate(id).catch(() => undefined);
-    if (path === '.env' && this.stacks.get(id)?.apps.some((a) => a.library === 'goravel' || a.library === 'laravel-rust')) await this.envKeyGenerate(id).catch(() => undefined);
+    if (path === '.env' && this.stacks.get(id)?.apps.some((a) => a.library === 'goravel' || isLaravelNative(a.library))) await this.envKeyGenerate(id).catch(() => undefined);
     this.rescan();
   }
 
   /**
-   * Laravel, Goravel and Laravel Rust: `key:generate` (a new APP_KEY in .env) with the site's own PHP, Go or Rust;
+   * Laravel, Goravel, Laravel Rust and Laravel Go: `key:generate` (a new APP_KEY in .env) with the site's own PHP, Go or Rust;
    * output in Logs.
    */
   async envKeyGenerate(id: string): Promise<void> {
     const p = this.project(id);
     const goravel = this.stacks.get(id)?.apps.some((a) => a.library === 'goravel');
-    const laravelRust = this.stacks.get(id)?.apps.some((a) => a.library === 'laravel-rust');
-    if (!goravel && !laravelRust && !this.stacks.get(id)?.apps.some((a) => a.framework === 'laravel')) throw new Error('Not a Laravel, Laravel Rust or Goravel site');
+    const native = this.stacks.get(id)?.apps.find((a) => isLaravelNative(a.library))?.library as LaravelNative | undefined;
+    if (!goravel && !native && !this.stacks.get(id)?.apps.some((a) => a.framework === 'laravel')) throw new Error('Not a Laravel, Laravel Rust, Laravel Go or Goravel site');
     if (!existsSync(join(p.path, '.env'))) throw new Error('Create .env first');
-    if (laravelRust) {
-      if (!this.rustupVer) throw new Error('Rust is not installed: install it on the Rust page first');
+    if (native) {
+      if (native === 'laravel-rust' && !this.rustupVer) throw new Error('Rust is not installed: install it on the Rust page first');
+      if (native === 'laravel-go' && !this.goChoice(p).binDir) throw new Error('Go is not installed: install it on the Go page first');
       // The app's own binary writes the key (`laravel key:generate` does the same); the first run compiles it.
-      this.processes.log(id, 'sys', 'cargo run -- key:generate (the first run compiles the app)');
-      const code = await stream(p.path, 'cargo run --quiet -- key:generate --force --no-interaction', (t) => this.processes.log(id, 'sys', t), this.runtimeEnv(p));
+      const hint = laravelConsoleHint(native, 'key:generate');
+      this.processes.log(id, 'sys', `${hint} (the first run compiles the app)`);
+      const code = await stream(p.path, laravelConsole(native, 'key:generate --force --no-interaction'), (t) => this.processes.log(id, 'sys', t), this.runtimeEnv(p));
       if (code !== 0) {
         this.processes.log(id, 'sys', 'key:generate failed; set APP_KEY yourself');
-        throw new Error('cargo run -- key:generate failed: see Logs');
+        throw new Error(`${hint} failed: see Logs`);
       }
       this.rescan();
       return;
@@ -4588,8 +4612,8 @@ export class Herd extends EventEmitter {
             viteOrigin: this.viteOrigin.get(p.id) ?? null,
             env: { ...(this.envOverrides.get(p.id) ?? {}), ...(this.redisEnv.get(p.id) ?? {}) },
           };
-        } else if (app.library === 'laravel-rust') {
-          // Laravel Rust's Vite, on the site's origin while it runs (as a PHP Laravel's).
+        } else if (isLaravelNative(app.library)) {
+          // Laravel Rust's / Laravel Go's Vite, on the site's origin while it runs (as a PHP Laravel's).
           const vite = stack!.apps.find((a) => a.kind === 'assets' && a.framework === 'vite');
           if (vite?.port && this.processes.isActive(p.id) && (this.openPorts.get(p.id) ?? []).includes(vite.port)) {
             route.vite = { port: vite.port, tls: this.viteTls.get(p.id) ?? false, origin: this.viteOrigin.get(p.id) ?? null };
