@@ -419,6 +419,14 @@ async function save() {
     'Saved',
   );
 }
+/**
+ * "Runs with Start" switches are saved as they flip: left for the Save button, they were lost when the site's state
+ * refreshed the form (a Start right after turning them on ran without them).
+ */
+async function saveRun(key: 'queueWorker' | 'scheduler') {
+  const on = form.value[key];
+  await attempt(() => herd.updateProject(p.value.id, { [key]: on }), `${key === 'queueWorker' ? 'Queue worker' : 'Scheduler'} ${on ? 'on' : 'off'}${p.value.status === 'running' ? ': restart the site to apply' : ''}`);
+}
 const unlinking = ref(false);
 // ---- Expose: the share of this site, if any
 const share = computed(() => state.value?.expose.shares.find((s) => s.siteId === p.value.id && s.status !== 'stopped') ?? null);
@@ -1099,37 +1107,37 @@ async function generateKey() {
           <h2>Runs with Start</h2>
           <template v-if="usesPhp(p.stack) && p.stack.apps.some((a) => a.framework === 'laravel')">
             <label class="flex cursor-pointer items-start gap-3">
-              <input v-model="form.queueWorker" type="checkbox" class="toggle toggle-sm toggle-primary mt-0.5" />
+              <input v-model="form.queueWorker" type="checkbox" @change="saveRun('queueWorker')" class="toggle toggle-sm toggle-primary mt-0.5" />
               <span class="text-sm">Queue worker <span class="mt-0.5 block font-mono text-xs opacity-60">php artisan queue:work</span></span>
             </label>
             <label class="flex cursor-pointer items-start gap-3">
-              <input v-model="form.scheduler" type="checkbox" class="toggle toggle-sm toggle-primary mt-0.5" />
+              <input v-model="form.scheduler" type="checkbox" @change="saveRun('scheduler')" class="toggle toggle-sm toggle-primary mt-0.5" />
               <span class="text-sm">Scheduler <span class="mt-0.5 block font-mono text-xs opacity-60">php artisan schedule:work</span></span>
             </label>
           </template>
           <template v-else-if="laravelNative">
             <label class="flex cursor-pointer items-start gap-3">
-              <input v-model="form.queueWorker" type="checkbox" class="toggle toggle-sm toggle-primary mt-0.5" />
+              <input v-model="form.queueWorker" type="checkbox" @change="saveRun('queueWorker')" class="toggle toggle-sm toggle-primary mt-0.5" />
               <span class="text-sm">Queue worker <span class="mt-0.5 block font-mono text-xs opacity-60">{{ laravelConsoleHint(laravelNative, 'queue:work') }}</span></span>
             </label>
             <label class="flex cursor-pointer items-start gap-3">
-              <input v-model="form.scheduler" type="checkbox" class="toggle toggle-sm toggle-primary mt-0.5" />
+              <input v-model="form.scheduler" type="checkbox" @change="saveRun('scheduler')" class="toggle toggle-sm toggle-primary mt-0.5" />
               <span class="text-sm">Scheduler <span class="mt-0.5 block font-mono text-xs opacity-60">{{ laravelConsoleHint(laravelNative, 'schedule:work') }}</span></span>
             </label>
           </template>
           <template v-else-if="p.stack.ruby?.jobs">
             <label class="flex cursor-pointer items-start gap-3">
-              <input v-model="form.queueWorker" type="checkbox" class="toggle toggle-sm toggle-primary mt-0.5" />
+              <input v-model="form.queueWorker" type="checkbox" @change="saveRun('queueWorker')" class="toggle toggle-sm toggle-primary mt-0.5" />
               <span class="text-sm">{{ p.stack.ruby.jobs === 'sidekiq' ? 'Sidekiq' : p.stack.ruby.jobs === 'solid_queue' ? 'Solid Queue' : 'GoodJob' }} worker <span class="mt-0.5 block font-mono text-xs opacity-60">{{ p.stack.ruby.jobs === 'sidekiq' ? 'bundle exec sidekiq' : p.stack.ruby.jobs === 'solid_queue' ? 'bin/jobs' : 'bundle exec good_job start' }}</span></span>
             </label>
           </template>
           <template v-else-if="p.stack.python?.celery">
             <label class="flex cursor-pointer items-start gap-3">
-              <input v-model="form.queueWorker" type="checkbox" class="toggle toggle-sm toggle-primary mt-0.5" />
+              <input v-model="form.queueWorker" type="checkbox" @change="saveRun('queueWorker')" class="toggle toggle-sm toggle-primary mt-0.5" />
               <span class="text-sm">Celery worker <span class="mt-0.5 block font-mono text-xs opacity-60">celery -A {{ p.stack.python.celery }} worker</span></span>
             </label>
             <label class="flex cursor-pointer items-start gap-3">
-              <input v-model="form.scheduler" type="checkbox" class="toggle toggle-sm toggle-primary mt-0.5" />
+              <input v-model="form.scheduler" type="checkbox" @change="saveRun('scheduler')" class="toggle toggle-sm toggle-primary mt-0.5" />
               <span class="text-sm">Celery beat <span class="mt-0.5 block font-mono text-xs opacity-60">celery -A {{ p.stack.python.celery }} beat</span></span>
             </label>
           </template>
