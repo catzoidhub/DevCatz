@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { extname, isAbsolute, join } from 'node:path';
@@ -459,6 +459,41 @@ export class DbServiceManager {
       for (let i = 0; i < 60 && this.isActive(c.id); i++) await new Promise((r) => setTimeout(r, 500));
     }
     await this.processes.stop(pid);
+  }
+
+  /**
+   * Windows: `pg_ctl start` runs the postmaster detached, so when DevCatz ended without stopping it (killed, crashed)
+   * PostgreSQL lives on with nothing to stop it — reapOrphans looks for children of DevCatz's cmd.exe, and the
+   * postmaster's parent was pg_ctl. It kept the port, showed as stopped, and held handles DevCatz had (its DevTools
+   * socket; MARK-7, 2026-12-03). At start, a postmaster.pid naming a live process is stopped the engine's own way.
+   */
+  async stopStrays(): Promise<number> {
+    if (!isWin) return 0;
+    let stopped = 0;
+    for (const c of store.dbServices) {
+      if (c.engine !== 'postgresql' || this.isActive(c.id)) continue;
+      const data = this.dataDirOf(c);
+      let pid = 0;
+      try {
+        pid = Number(readFileSync(join(data, 'postmaster.pid'), 'utf8').split(/\r?\n/)[0].trim());
+      } catch {
+        continue;
+      }
+      if (!pid) continue;
+      try {
+        process.kill(pid, 0);
+      } catch {
+        continue; // gone: the file is stale, and PostgreSQL starts over it by itself
+      }
+      const bin = this.binaryOf(c);
+      const shutdown = DB_ENGINES[c.engine].shutdown;
+      if (!bin || !shutdown) continue;
+      await shutdown(c, bin.root, data).then(
+        () => stopped++,
+        (e: Error) => console.warn(`${c.name} left running (pid ${pid}):`, e.message),
+      );
+    }
+    return stopped;
   }
 
   /** Services whose port is open but which still turn connections away (said once in their log). */

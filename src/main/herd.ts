@@ -566,6 +566,8 @@ export class Herd extends EventEmitter {
       (await this.processes.reapOrphans()) + (await this.storage.processes.reapOrphans()) + (await this.ws.processes.reapOrphans()) +
       (await this.search.processes.reapOrphans()) +
       (await this.dbs.processes.reapOrphans()) +
+      // Windows: a PostgreSQL that pg_ctl started detached is no child of anything DevCatz left behind.
+      (await this.dbs.stopStrays()) +
       // Gateways (Stalwart …) and WhatsApp (GOWA) run their own binaries too; left over, they held their ports.
       (await this.gateways.processes.reapOrphans()) +
       (await this.whatsapp.processes.reapOrphans()),

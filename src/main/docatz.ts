@@ -1,4 +1,5 @@
 import { docatzAvailable, otherEngineName } from './docker';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import type { DbCatzState, TaskProgress } from '@shared/types';
 import { installCatzoidApp, installSteps, catzoidAppPaths, findCatzoidApp, openCatzoidApp } from './companion';
 import { isSvcKind } from './svcdocker';
 import { run } from './env';
+import { isMac, isWin } from './platform';
 
 /**
  * DevCatz → DoCatz (the Catzoid container manager; DoCatz TODO #22 / #23): "Open in DoCatz" on a site's Docker tab.
@@ -33,8 +35,25 @@ function docatzBridge(): DocatzBridge | null {
   } catch {
     /* DoCatz not installed, or not started yet */
   }
+  // macOS / Windows: DoCatz's own process answers its socket / pipe (and wakes the engine from its sleep). DoCatz
+  // closed while asleep leaves `engine: running, asleep: true` behind, and DevCatz then sent Up to a socket nothing
+  // listened on ("Cannot connect to the Docker daemon at unix:///…/.docatz/run/docker.sock", 2026-12-03). Not on Linux:
+  // there the engine can be the system's dockerd, woken by systemd without DoCatz.
+  if (value && (value.engine === 'running' || value.asleep) && (isMac || isWin) && !docatzProcessRunning()) value = { ...value, engine: 'stopped', asleep: false };
   bridgeCache = { at: Date.now(), value };
   return value;
+}
+
+/** Whether DoCatz's app is running (macOS / Windows). Unknown (the check itself failed) counts as running. */
+function docatzProcessRunning(): boolean {
+  try {
+    if (isWin) return /DoCatz\.exe/i.test(execFileSync('tasklist', ['/FI', 'IMAGENAME eq DoCatz.exe', '/NH'], { encoding: 'utf8', timeout: 5000, windowsHide: true }));
+    execFileSync('pgrep', ['-x', 'DoCatz'], { stdio: 'ignore', timeout: 5000 });
+    return true;
+  } catch (e) {
+    // pgrep exits 1 when nothing matches; anything else (no pgrep, a timeout) says nothing.
+    return isMac ? (e as { status?: number }).status !== 1 : true;
+  }
 }
 
 /** DoCatz's proxy HTTP port, or null when DoCatz has not published one. */
