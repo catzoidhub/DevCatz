@@ -185,19 +185,35 @@ export function resolveSpec(spec: string | null, installed: InstalledNode[], lts
       }) ?? null
     );
   }
-  // Ranges: use the first comparator / version-ish token.
-  const m = s.match(/(>=|\^|~|>)?\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
-  if (!m) return null;
-  const [, op, maj, min, pat] = m;
-  const want = `${maj}.${min ?? 0}.${pat ?? 0}`;
-  const ok = (v: string) => {
-    if (op === '>=') return compare(v, want) >= 0;
-    if (op === '>') return compare(v, want) > 0;
-    if (op === '^' || !min) return major(v) === Number(maj) && compare(v, want) >= 0;
-    if (op === '~' || !pat) return v.replace(/^v/, '').startsWith(`${maj}.${min}.`) && compare(v, want) >= 0;
-    return v === `v${maj}.${min}.${pat}`;
-  };
-  return installed.find((n) => ok(n.version)) ?? null;
+  // Ranges: `||` alternatives (`^22.18.0 || ^24.11.0 || >=26.0.0`, what Vite asks for), each a set of comparators
+  // that must all hold (`>=18 <21`). The newest installed version any alternative accepts wins.
+  const alternatives = s.split('||').map(comparators).filter((a): a is Comparator[] => a !== null && a.length > 0);
+  if (!alternatives.length) return null;
+  return installed.find((n) => alternatives.some((alt) => alt.every((c) => c(n.version)))) ?? null;
+}
+
+type Comparator = (v: string) => boolean;
+
+/** The comparators of one range alternative (`>=18.0.0 <21`, `^22`, `20.x`), or null when one is not understood. */
+function comparators(alt: string): Comparator[] | null {
+  const out: Comparator[] = [];
+  const re = /(>=|<=|>|<|\^|~|=)?\s*v?(\d+)(?:\.(\d+|x|\*))?(?:\.(\d+|x|\*))?/g;
+  for (const m of alt.trim().matchAll(re)) {
+    const [, op, maj, rawMin, rawPat] = m;
+    const min = rawMin && /\d/.test(rawMin) ? rawMin : undefined;
+    const pat = rawPat && /\d/.test(rawPat) ? rawPat : undefined;
+    const want = `${maj}.${min ?? 0}.${pat ?? 0}`;
+    out.push((v) => {
+      if (op === '>=') return compare(v, want) >= 0;
+      if (op === '>') return compare(v, want) > 0;
+      if (op === '<=') return compare(v, want) <= 0;
+      if (op === '<') return compare(v, want) < 0;
+      if (op === '^' || !min) return major(v) === Number(maj) && compare(v, want) >= 0;
+      if (op === '~' || !pat) return v.replace(/^v/, '').startsWith(`${maj}.${min}.`) && compare(v, want) >= 0;
+      return v === `v${maj}.${min}.${pat}`;
+    });
+  }
+  return out.length ? out : null;
 }
 
 // ------------------------------------------------------------------ shims
