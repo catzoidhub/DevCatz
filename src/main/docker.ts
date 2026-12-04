@@ -271,7 +271,9 @@ let onDocatzEngine = false;
  * The engine DevCatz uses is DoCatz's and it is asleep (bridge.json): background checks (the Docker dot, Redis in
  * compose, Monitoring's containers) leave its socket alone, since connecting wakes it (§47). Nothing runs in it then.
  */
-export const docatzQuiet = (): boolean => onDocatzEngine && docatzAsleep();
+// Also while the CLI still points at DoCatz's context: a status taken as Lite went to sleep found no engine answering,
+// left `cli` on `--context docatz` and onDocatzEngine false, and the 10 s pollers woke Lite again (DoCatz, 2026-12-03).
+export const docatzQuiet = (): boolean => (onDocatzEngine || cli.compose.join(' ').includes('--context docatz')) && docatzAsleep();
 let docatzUrl: (service: string, project: string) => string = (s, p) => `https://${s}.${p}.docatz.localhost`;
 export const setDocatzUrl = (fn: typeof docatzUrl) => (docatzUrl = fn);
 /** OrbStack answers: containers get `<service>.<project>.orb.local`. */

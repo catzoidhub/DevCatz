@@ -48,7 +48,13 @@ function docatzBridge(): DocatzBridge | null {
 function docatzProcessRunning(): boolean {
   try {
     if (isWin) return /DoCatz\.exe/i.test(execFileSync('tasklist', ['/FI', 'IMAGENAME eq DoCatz.exe', '/NH'], { encoding: 'utf8', timeout: 5000, windowsHide: true }));
-    execFileSync('pgrep', ['-x', 'DoCatz'], { stdio: 'ignore', timeout: 5000 });
+    try {
+      execFileSync('pgrep', ['-x', 'DoCatz'], { stdio: 'ignore', timeout: 5000 });
+    } catch (e) {
+      if ((e as { status?: number }).status !== 1) throw e;
+      // A development run of DoCatz is named Electron: its processes still carry DoCatz's data folder.
+      execFileSync('pgrep', ['-f', 'user-data-dir=.*/Application Support/DoCatz( |$)'], { stdio: 'ignore', timeout: 5000 });
+    }
     return true;
   } catch (e) {
     // pgrep exits 1 when nothing matches; anything else (no pgrep, a timeout) says nothing.
